@@ -38,11 +38,15 @@ type Node struct {
 // double, cross, circle, extension, composition, aggregation, only_one,
 // zero_or_one, one_or_more and zero_or_more.
 // MinLen requests extra rank spacing, from one by default up to 33 ranks.
+// Curve optionally overrides the theme's default edge routing style (for example
+// "smooth", "orthogonal", "step", "stepBefore", "stepAfter", "linear", or
+// Mermaid curve names such as "basis", "cardinal", "monotoneX").
 type Edge struct {
 	From, To, Label, Start, End string
 	Style                       scene.Style
 	StartLabel, EndLabel        string
 	MinLen                      int
+	Curve                       string
 }
 
 // Group is a framed subgraph. Its direction inherits the enclosing direction
@@ -66,11 +70,15 @@ func (g Graph) Layout(opts scene.Options) (scene.Drawing, error) {
 }
 
 const (
-	groupPad    = 24.0
-	nodeGap     = 28.0
-	maxRankSpan = 33
-	// Every crossed boundary adds a route and a set of visible bends.
+	defaultNodeSep    = 40.0
+	defaultEdgeSep    = 16.0
+	defaultRankSep    = 48.0
+	defaultPortSep    = 20.0
+	tintedGroupPad    = 20.0
+	headerGroupPad    = 18.0
+	maxRankSpan       = 33
 	maxGroupCrossings = 100_000
+	labelPad          = 5.0
 )
 
 type frame struct {
@@ -100,8 +108,15 @@ func directionOf(name string, inherited direction) direction {
 	}
 }
 
-// The rank coordinate system uses u across the flow and v along it. Text and
-// shape geometry stay upright in scene coordinates.
+func hasExplicitDirection(name string) bool {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "TD", "TB", "BT", "LR", "RL":
+		return true
+	default:
+		return false
+	}
+}
+
 func (d direction) size(w, h float64) (u, v float64) {
 	if d.horizontal {
 		return h, w
@@ -121,39 +136,42 @@ func (d direction) point(u, v, length float64) scene.Point {
 
 type vertex struct {
 	parent, depth          int
+	seq                    int
 	laneSlot, laneEndpoint int
 	frame
 	shape        shape
 	style        scene.Style
+	hasDir       bool
+	dir          direction
 	title        textBlock
 	note         string
 	compartments []textBlock
 	contentW     float64
 	contentH     float64
+	headerH      float64
+	padX         float64
+	padTop       float64
+	padBottom    float64
 }
 
 type level struct {
 	direction
-	children, pieces []int
-	width, height    float64
-	inset, origin    scene.Point
+	children      []int
+	width, height float64
 }
 
 type relation struct {
+	from, to             int
 	style                scene.Style
+	label                textBlock
 	startLabel, endLabel textBlock
 	start, end           marker
-	pieces               []int
-}
-
-type piece struct {
-	level, from, to int
-	// A zero endpoint denotes a continuation across the current group's frame.
-	points           []scene.Point
-	label            textBlock
-	labelAt          scene.Point
-	fromRoom, toRoom scene.Point
-	minLen           int
+	minLen               int
+	curve                curveStyle
+	explicitCurve        bool
+	route                []float64 // x, y, axis triples
+	labelAt              scene.Point
+	loop                 bool
 }
 
 type layout struct {
@@ -164,9 +182,10 @@ type layout struct {
 	levels    []level // indexed by vertex ID, with the root at zero
 	order     []int   // parent levels precede their children
 	relations []relation
-	pieces    []piece
 	crossings int
 	lanes     []lane
+	width     float64
+	height    float64
 }
 
 func newLayout(g Graph, opts scene.Options) (*layout, error) {
@@ -217,19 +236,40 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 		l.levels[parent].children = append(l.levels[parent].children, id)
 		return nil
 	}
-	for _, group := range g.Groups {
+	headerMode := opts.HeaderClusters()
+	for i, group := range g.Groups {
 		id := ids[group.ID]
+		defaultFill := group.Style.Fill == ""
+		fill := "surface-alt"
+		if headerMode {
+			fill = "bg"
+		}
+		style := shapeStyle(group.Style, group.ID, fill, "border")
+		if defaultFill && !headerMode {
+			style.FillTransparency = 0.5
+		}
+		title := l.text(group.Label, opts.FontSize, 220)
+		padX, padTop, padBottom, headerH := clusterPadding(title, headerMode)
 		l.vertices[id] = vertex{
-			title: l.text(group.Label, opts.FontSize, 220),
-			style: shapeStyle(group.Style, group.ID, "surface-alt", "border"),
+			seq:       len(g.Nodes) + i,
+			title:     title,
+			style:     style,
+			hasDir:    hasExplicitDirection(group.Direction),
+			dir:       directionOf(group.Direction, direction{}),
+			headerH:   headerH,
+			padX:      padX,
+			padTop:    padTop,
+			padBottom: padBottom,
 		}
 		if err := attach(id, group.Parent); err != nil {
 			return nil, err
 		}
 	}
-	for _, node := range g.Nodes {
+	for i, node := range g.Nodes {
 		id := ids[node.ID]
-		l.vertices[id] = l.measureNode(node)
+		v := l.measureNode(node)
+		v.seq = i
+		l.vertices[id] = v
 		if err := attach(id, node.Group); err != nil {
 			return nil, err
 		}
@@ -243,6 +283,7 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 				name := g.Groups[child-1].Direction
 				if g.Swimlane && parent == 0 {
 					name = ""
+					l.vertices[child].hasDir = false
 				}
 				l.levels[child].direction = directionOf(name, l.levels[parent].direction)
 				l.order = append(l.order, child)
@@ -256,6 +297,8 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 	if g.Swimlane {
 		laneEndpoints = l.collectLanes(g.Edges, ids)
 	}
+	defaultStyle := opts.DefaultEdgeStyle()
+	edgeFontSize := opts.FontSize * .875
 	for _, e := range g.Edges {
 		from, to := ids[e.From], ids[e.To]
 		if from == 0 || to == 0 {
@@ -267,15 +310,47 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 		if endpoint := laneEndpoints[to]; endpoint != 0 {
 			to = endpoint
 		}
-		if err := l.addRelation(e, from, to); err != nil {
+		if err := l.addRelation(e, from, to, edgeFontSize, defaultStyle); err != nil {
 			return nil, err
 		}
 	}
 	return l, nil
 }
 
-func (l *layout) addRelation(e Edge, a, b int) error {
-	size := l.opts.FontSize * .875
+func clusterPadding(title textBlock, headerMode bool) (padX, padTop, padBottom, headerH float64) {
+	if headerMode {
+		padX, padBottom = headerGroupPad, headerGroupPad
+		if title.h > 0 {
+			headerH = title.h + 14
+			padTop = headerH + 14
+		} else {
+			padTop = headerGroupPad
+		}
+		return padX, padTop, padBottom, headerH
+	}
+	padX, padBottom = tintedGroupPad, tintedGroupPad
+	if title.h > 0 {
+		padTop = title.h + 16
+	} else {
+		padTop = tintedGroupPad
+	}
+	return padX, padTop, padBottom, 0
+}
+
+func (l *layout) addRelation(e Edge, from, to int, size float64, defaultStyle string) error {
+	// Count crossed group boundaries against the defensive budget.
+	a, b := from, to
+	for l.vertices[a].parent != l.vertices[b].parent && a != b {
+		if l.crossings == maxGroupCrossings {
+			return fmt.Errorf("graph: edges cross more than %d group boundaries", maxGroupCrossings)
+		}
+		l.crossings++
+		if l.vertices[a].depth >= l.vertices[b].depth {
+			a = l.vertices[a].parent
+		} else {
+			b = l.vertices[b].parent
+		}
+	}
 	start, doubleStart := markerOf(e.Start)
 	end, doubleEnd := markerOf(e.End)
 	if doubleStart && end == noMarker {
@@ -284,51 +359,36 @@ func (l *layout) addRelation(e Edge, a, b int) error {
 	if doubleEnd && start == noMarker {
 		start = end
 	}
+	_, explicit := parseCurveStyle(e.Curve)
 	r := relation{
-		style: e.Style, start: start, end: end,
-		startLabel: l.text(e.StartLabel, size, 120),
-		endLabel:   l.text(e.EndLabel, size, 120),
+		from:          from,
+		to:            to,
+		style:         e.Style,
+		label:         l.text(e.Label, size, 180),
+		startLabel:    l.text(e.StartLabel, size, 120),
+		endLabel:      l.text(e.EndLabel, size, 120),
+		start:         start,
+		end:           end,
+		minLen:        min(maxRankSpan, max(1, e.MinLen)),
+		curve:         resolveCurve(e.Curve, defaultStyle),
+		explicitCurve: explicit,
+		loop:          from == to,
 	}
-	add := func(parent, from, to int) int {
-		id := len(l.pieces)
-		l.pieces = append(l.pieces, piece{level: parent, from: from, to: to, minLen: min(maxRankSpan, max(1, e.MinLen))})
-		l.levels[parent].pieces = append(l.levels[parent].pieces, id)
-		return id
-	}
-	var incoming []int
-	// Project each end up through the group tree until both are represented
-	// in the same level. Each crossed group gets a local continuation.
-	for l.vertices[a].parent != l.vertices[b].parent && a != b {
-		if l.crossings == maxGroupCrossings {
-			return fmt.Errorf("graph: edges cross more than %d group boundaries", maxGroupCrossings)
-		}
-		l.crossings++
-		if l.vertices[a].depth >= l.vertices[b].depth {
-			parent := l.vertices[a].parent
-			r.pieces = append(r.pieces, add(parent, a, 0))
-			a = parent
-		} else {
-			parent := l.vertices[b].parent
-			incoming = append(incoming, add(parent, 0, b))
-			b = parent
-		}
-	}
-	labelPiece := -1
-	if a != b || len(r.pieces)+len(incoming) == 0 {
-		labelPiece = add(l.vertices[a].parent, a, b)
-		r.pieces = append(r.pieces, labelPiece)
-	}
-	for i := len(incoming) - 1; i >= 0; i-- {
-		r.pieces = append(r.pieces, incoming[i])
-	}
-	if labelPiece < 0 {
-		labelPiece = r.pieces[len(r.pieces)/2]
-	}
-	l.pieces[labelPiece].label = l.text(e.Label, size, 180)
-	l.pieces[r.pieces[0]].fromRoom = r.startLabel.endLabelRoom(r.start.reach())
-	l.pieces[r.pieces[len(r.pieces)-1]].toRoom = r.endLabel.endLabelRoom(r.end.reach())
 	l.relations = append(l.relations, r)
 	return nil
+}
+
+func (l *layout) isGroup(id int) bool {
+	return id > 0 && id < len(l.levels)
+}
+
+func (l *layout) vertexDirection(id int) direction {
+	for cur := id; cur > 0; cur = l.vertices[cur].parent {
+		if cur < len(l.levels) && l.vertices[cur].hasDir {
+			return l.vertices[cur].dir
+		}
+	}
+	return l.levels[0].direction
 }
 
 func positive(value float64) bool {

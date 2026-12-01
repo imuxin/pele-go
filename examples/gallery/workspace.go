@@ -13,9 +13,11 @@ import (
 )
 
 const (
-	navigationWidth = 224
-	canvasPadding   = 18
-	compactWidth    = 380
+	navigationWidth        = 224
+	canvasPadding          = 18
+	compactWidth           = 380
+	previewWideHeaderWidth = 600
+	previewSubHeaderHeight = 36
 )
 
 func (g *gallery) toolbar(c *mygo.Context, t *token.Theme, jump *jumpState, width float32) {
@@ -23,10 +25,10 @@ func (g *gallery) toolbar(c *mygo.Context, t *token.Theme, jump *jumpState, widt
 		Role(mygo.RoleToolbar).Label("Gallery controls").Background(theme.Color(t.Colors.Background)).Children(func() {
 		mygo.Text(c, "Mermaid Gallery").FontSize(17).Bold().SingleLine().Grow(1).MinWidth(0).
 			Role(mygo.RoleHeading).Level(1)
-		find := button(c, t, "Find sample").Gap(8).KeyShortcuts(mygo.Cmd, mygo.KeyK).Expanded(jump.open)
+		find := button(c, t, "Find sample").Shrink(0).Gap(8).KeyShortcuts(mygo.Cmd, mygo.KeyK).Expanded(jump.open)
 		find.Children(func() {
 			mygo.Text(c, "Find sample").SingleLine().AccessHidden(true)
-			if width >= 490 {
+			if width >= 600 {
 				keys := "Ctrl+K"
 				if runtime.GOOS == "darwin" {
 					keys = "⌘K"
@@ -37,12 +39,13 @@ func (g *gallery) toolbar(c *mygo.Context, t *token.Theme, jump *jumpState, widt
 		if find.Clicked() {
 			jump.toggle(false)
 		}
+		segments(c, t, "Theme", &g.themeGroup, "Pele", "Agy")
 		g.themeSwitch(c, t)
 	})
 }
 
 func (g *gallery) themeSwitch(c *mygo.Context, t *token.Theme) {
-	switcher := mygo.SwitchBase(c, &g.dark).Label("Dark mode").Height(30).Gap(6).AlignItems(mygo.Center).
+	switcher := mygo.SwitchBase(c, &g.dark).Label("Dark mode").Height(30).Shrink(0).Gap(6).AlignItems(mygo.Center).
 		Radius(t.Metrics.Radius).Cursor(mygo.CursorPointer)
 	if switcher.Changed() && g.setNativeTheme != nil {
 		g.setNativeTheme(g.dark)
@@ -114,14 +117,35 @@ func (g *gallery) source(c *mygo.Context, t *token.Theme, width, height float32)
 func (g *gallery) preview(c *mygo.Context, t *token.Theme, width, height float32, editor mygo.Element) {
 	mygo.Column(c.Key("preview")).Size(width, height).Role(mygo.RoleRegion).Label("Preview").
 		Background(theme.Color(t.Colors.Background)).Children(func() {
-		mygo.Row(c).Height(panelHeaderHeight).Shrink(0).PaddingX(12).Gap(8).AlignItems(mygo.Center).
+		headerHeight := g.previewHeader(c, t, width)
+		g.canvas(c.Key(samples[g.current].kind), t, width, max(1, height-headerHeight), editor)
+	})
+}
+
+func (g *gallery) previewHeader(c *mygo.Context, t *token.Theme, width float32) float32 {
+	if width >= previewWideHeaderWidth {
+		mygo.Row(c).FillWidth().Height(panelHeaderHeight).Shrink(0).PaddingX(12).Gap(8).AlignItems(mygo.Center).
 			Background(theme.Color(t.Colors.Surface)).Children(func() {
 			mygo.Text(c, "Preview").SingleLine().Bold().Grow(1).MinWidth(0).Role(mygo.RoleHeading).Level(2)
 			segments(c, t, "Diagram layout", &g.layout, "Natural", "Compact")
+			segments(c, t, "Edge style", &g.edgeOverride, "Auto", "Smooth", "Ortho", "Step", "Linear")
 			segments(c, t, "Preview scale", &g.scale, "Fit", "100%")
 		})
-		g.canvas(c.Key(samples[g.current].kind), t, width, max(1, height-panelHeaderHeight), editor)
+		return panelHeaderHeight
+	}
+	headerHeight := float32(panelHeaderHeight + previewSubHeaderHeight)
+	mygo.Column(c).FillWidth().Height(headerHeight).Shrink(0).Background(theme.Color(t.Colors.Surface)).Children(func() {
+		mygo.Row(c).FillWidth().Height(panelHeaderHeight).Shrink(0).PaddingX(12).Gap(8).AlignItems(mygo.Center).Children(func() {
+			mygo.Text(c, "Preview").SingleLine().Bold().Grow(1).MinWidth(0).Role(mygo.RoleHeading).Level(2)
+			segments(c, t, "Diagram layout", &g.layout, "Natural", "Compact")
+		})
+		mygo.Row(c).FillWidth().Height(previewSubHeaderHeight).Shrink(0).Padding(0, 12, 6, 12).Gap(8).
+			AlignItems(mygo.Center).Justify(mygo.SpaceBetween).Children(func() {
+			segments(c, t, "Edge style", &g.edgeOverride, "Auto", "Smooth", "Ortho", "Step", "Linear")
+			segments(c, t, "Preview scale", &g.scale, "Fit", "100%")
+		})
 	})
+	return headerHeight
 }
 
 func (g *gallery) canvas(c *mygo.Context, t *token.Theme, width, height float32, editor mygo.Element) {
@@ -186,7 +210,7 @@ func button(c *mygo.Context, t *token.Theme, label string) mygo.Element {
 
 func segments(c *mygo.Context, t *token.Theme, label string, selected *int, names ...string) {
 	control := mygo.SegmentedBase(c.Key(label), selected, len(names))
-	control.Track.Label(label).Gap(2).Padding(2).Radius(t.Metrics.Radius).
+	control.Track.Label(label).Shrink(0).Gap(2).Padding(2).Radius(t.Metrics.Radius).
 		Background(theme.Color(t.Colors.SurfaceAlt)).Children(func() {
 		for i, name := range names {
 			segment := control.Segment(i).Label(name).Height(25).PaddingX(7).Radius(t.Metrics.Radius).
@@ -197,7 +221,7 @@ func segments(c *mygo.Context, t *token.Theme, label string, selected *int, name
 				fill = t.Colors.Foreground
 			}
 			theme.ApplyFocusRing(segment, t, false).Children(func() {
-				mygo.Text(c, name).FontSize(12).TextColor(theme.Color(fill)).AccessHidden(true)
+				mygo.Text(c, name).FontSize(12).SingleLine().TextColor(theme.Color(fill)).AccessHidden(true)
 			})
 		}
 	})

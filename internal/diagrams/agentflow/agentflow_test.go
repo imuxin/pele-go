@@ -125,6 +125,13 @@ audit@{ instruction: don't run this }
 	if guide.Kind != "polygon" || len(guide.Points) <= 4 || insideFrame(guide, team) {
 		t.Fatalf("shared document is not drawn outside the team: %v", guide)
 	}
+	if approval := element(t, d, "approval"); approval.Kind == "path" {
+		check := element(t, d, "check")
+		top, bottom := elementYRange(check)
+		if len(approval.Path) < 2 || approval.Path[0].Y < top-1 || approval.Path[0].Y > bottom+1 {
+			t.Fatalf("titled path edge did not translate with node check: path=%v, check y=[%g,%g]", approval.Path[0], top, bottom)
+		}
+	}
 	if again, err := m.Layout(scene.Options{}); err != nil {
 		t.Fatal(err)
 	} else {
@@ -145,7 +152,7 @@ end
 	if left.X+left.W >= right.X || left.Y >= right.Y+right.H || right.Y >= left.Y+left.H {
 		t.Fatalf("flow did not run left to right: %v to %v", left, right)
 	}
-	if loop := element(t, local, "L_right_right_0"); len(loop.Points) < 4 {
+	if loop := element(t, local, "L_right_right_0"); !hasSelfLoopRoute(loop, right) {
 		t.Fatalf("self-loop has no route around the node: %v", loop)
 	}
 	crossed := drawAndCheck(t, mustParse(t, base+"right --> outside"))
@@ -270,4 +277,44 @@ func insideFrame(child, parent scene.Element) bool {
 		return true
 	}
 	return child.X > parent.X && child.Y > parent.Y && child.X+child.W < parent.X+parent.W && child.Y+child.H < parent.Y+parent.H
+}
+
+func elementYRange(e scene.Element) (float64, float64) {
+	if len(e.Points) > 0 {
+		lo, hi := e.Points[0].Y, e.Points[0].Y
+		for _, p := range e.Points[1:] {
+			lo, hi = min(lo, p.Y), max(hi, p.Y)
+		}
+		return lo, hi
+	}
+	return e.Y, e.Y + e.H
+}
+
+func hasSelfLoopRoute(loop, node scene.Element) bool {
+	if loop.Kind == "polyline" {
+		return len(loop.Points) >= 4
+	}
+	if loop.Kind != "path" || len(loop.Path) < 2 {
+		return false
+	}
+	start := scene.Point{X: loop.Path[0].X, Y: loop.Path[0].Y}
+	end := scene.Point{X: loop.Path[len(loop.Path)-1].X, Y: loop.Path[len(loop.Path)-1].Y}
+	if start == end {
+		return false
+	}
+	outside := func(x, y float64) bool {
+		return x < node.X-1 || x > node.X+node.W+1 || y < node.Y-1 || y > node.Y+node.H+1
+	}
+	for _, cmd := range loop.Path[1:] {
+		if outside(cmd.X, cmd.Y) {
+			return true
+		}
+		if (cmd.Op == scene.PathQuad || cmd.Op == scene.PathCube) && outside(cmd.X1, cmd.Y1) {
+			return true
+		}
+		if cmd.Op == scene.PathCube && outside(cmd.X2, cmd.Y2) {
+			return true
+		}
+	}
+	return false
 }

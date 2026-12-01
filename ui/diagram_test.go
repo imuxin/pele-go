@@ -356,6 +356,123 @@ func TestDiagramAccessibleDefaultsAndSummary(t *testing.T) {
 	}
 }
 
+func TestDiagramPathThemeRadiusAndStyleRelayout(t *testing.T) {
+	parsed := parseDiagram(t, "flowchart TD\n  A[Start] --> B[End]")
+
+	// 1. Vector path rendering (PathCube + RoundCap + FillOpacity) and curved link hit-testing.
+	pathDrawing := scene.Drawing{Width: 120, Height: 100, Title: "Vector paths"}
+	pathDrawing.Path([]scene.PathCmd{
+		{Op: scene.PathMove, X: 10, Y: 60},
+		{Op: scene.PathCube, X1: 10, Y1: 10, X2: 90, Y2: 10, X: 90, Y: 60},
+	}, scene.Style{ID: "arch", Stroke: "#cc3322", Width: 6, RoundCap: true, Href: "#arch", Tooltip: "Curve link"})
+	pathDrawing.Path([]scene.PathCmd{
+		{Op: scene.PathMove, X: 25, Y: 80},
+		{Op: scene.PathLine, X: 60, Y: 80},
+	}, scene.Style{Stroke: "#1144aa", Width: 10, RoundCap: true})
+	pathDrawing.Path([]scene.PathCmd{
+		{Op: scene.PathMove, X: 25, Y: 92},
+		{Op: scene.PathLine, X: 60, Y: 92},
+	}, scene.Style{Stroke: "#1144aa", Width: 10, RoundCap: false})
+	pathDrawing.Path([]scene.PathCmd{
+		{Op: scene.PathMove, X: 95, Y: 70},
+		{Op: scene.PathLine, X: 115, Y: 70},
+		{Op: scene.PathLine, X: 115, Y: 90},
+		{Op: scene.PathLine, X: 95, Y: 90},
+		{Op: scene.PathClose},
+	}, scene.Style{Fill: "#00aa00", FillTransparency: 0.5, Stroke: "none"})
+
+	tokens := token.Default().Clone()
+	tokens.Colors.Background = token.RGB(255, 255, 255)
+	var clicks []pele.LinkInfo
+	ttPath := mygo.NewTester(func(c *mygo.Context) {
+		theme.Apply(c, tokens)
+		Diagram(c, parsed, DiagramProps{
+			Drawing: &pathDrawing,
+			OnLink:  func(info pele.LinkInfo) { clicks = append(clicks, info) },
+		})
+	}, 120, 100)
+
+	img := ttPath.Image()
+	bg := rgba(tokens.Colors.Background)
+	assertPixel(t, img, "cubic arch apex", 50, 22, color.RGBA{0xcc, 0x33, 0x22, 0xff})
+	assertPixel(t, img, "below arch hollow", 50, 50, bg)
+	assertPixel(t, img, "round cap extends past start", 22, 80, color.RGBA{0x11, 0x44, 0xaa, 0xff})
+	assertPixel(t, img, "butt cap stops at start", 22, 92, bg)
+	if got := img.RGBAAt(105, 80); got == bg || got == (color.RGBA{0x00, 0xaa, 0x00, 0xff}) {
+		t.Fatalf("translucent path fill = %v, want blended green", got)
+	}
+	ttPath.ClickAt(50, 50) // inside bounds, off the curve
+	if len(clicks) != 0 {
+		t.Fatalf("off-curve click triggered link: %+v", clicks)
+	}
+	ttPath.ClickAt(50, 22) // on the cubic Bézier curve
+	if len(clicks) != 1 || clicks[0] != (pele.LinkInfo{ID: "arch", Href: "#arch"}) {
+		t.Fatalf("on-curve click = %+v, want #arch", clicks)
+	}
+
+	// 2. ThemeRadius rect updates corner pixels with tokens.Diagram.Radius (4 vs 0).
+	rectDrawing := scene.Drawing{Width: 60, Height: 60, Title: "Themed rect"}
+	rectDrawing.Elements = append(rectDrawing.Elements, scene.Element{
+		Kind: "rect", X: 10, Y: 10, W: 40, H: 40, ThemeRadius: true,
+		Style: scene.Style{Fill: "#2255cc", Stroke: "none"},
+	})
+	radiusTheme := token.Default().Clone()
+	radiusTheme.Colors.Background = token.RGB(255, 255, 255)
+	radiusTheme.Diagram.Radius = 4
+	ttRect := mygo.NewTester(func(c *mygo.Context) {
+		theme.Apply(c, radiusTheme)
+		Diagram(c, parsed, DiagramProps{Drawing: &rectDrawing})
+	}, 60, 60)
+	assertPixel(t, ttRect.Image(), "rounded corner outside radius=4", 10, 10, bg)
+	assertPixel(t, ttRect.Image(), "rect center", 30, 30, color.RGBA{0x22, 0x55, 0xcc, 0xff})
+
+	sharpTheme := radiusTheme.Clone()
+	sharpTheme.Diagram.Radius = 0
+	ttSharp := mygo.NewTester(func(c *mygo.Context) {
+		theme.Apply(c, sharpTheme)
+		Diagram(c, parsed, DiagramProps{Drawing: &rectDrawing})
+	}, 60, 60)
+	assertPixel(t, ttSharp.Image(), "sharp corner radius=0", 10, 10, color.RGBA{0x22, 0x55, 0xcc, 0xff})
+
+	// 3. Changing colors alone reuses layout; changing Diagram.EdgeStyle triggers re-layout.
+	var phase int
+	var elements []diagramElement
+	baseTheme := token.Default().Clone()
+	recolored := baseTheme.Clone()
+	recolored.Colors.Accent = token.RGB(200, 40, 40)
+	orthogonal := recolored.Clone()
+	orthogonal.Diagram.EdgeStyle = token.EdgeOrthogonal
+	ttStyle := mygo.NewTester(func(c *mygo.Context) {
+		active := baseTheme
+		switch phase {
+		case 1:
+			active = recolored
+		case 2:
+			active = orthogonal
+		}
+		theme.Apply(c, active)
+		if mygo.ButtonBase(c).Size(80, 24).Label("Step").Clicked() {
+			phase++
+		}
+		e := Diagram(c.Key("flow"), parsed)
+		elements = mygo.Local(e, diagramStateKey{}, func() diagramState { return diagramState{} }).drawing.elements
+	}, 320, 320)
+
+	initial := elements
+	if err := ttStyle.Click("Step"); err != nil {
+		t.Fatal(err)
+	}
+	if &elements[0] != &initial[0] {
+		t.Fatal("color-only theme change triggered unexpected re-layout")
+	}
+	if err := ttStyle.Click("Step"); err != nil {
+		t.Fatal(err)
+	}
+	if &elements[0] == &initial[0] {
+		t.Fatal("changing Diagram.EdgeStyle did not trigger re-layout")
+	}
+}
+
 func assertHasColor(t *testing.T, img *image.RGBA, area image.Rectangle, want color.RGBA, label string) {
 	t.Helper()
 	area = area.Intersect(img.Bounds())

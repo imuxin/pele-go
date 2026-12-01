@@ -1,21 +1,23 @@
 # Pele Go
 
-Pele Go 在 Go 进程内把 Mermaid 文本渲染成 SVG，也可以用 MyGo 在桌面应用中绘制同一份布局。它移植自 Pele 1.13.0，支持上游登记的 33 种图表，语法基线为 Mermaid 12.1.0。渲染核心和命令行只依赖 Go 标准库。项目使用 Go 1.27.3 或更新版本。
+[简体中文](README-zh.md)
 
-## 从命令行生成 SVG
+Pele Go renders Mermaid text to SVG within a Go process. It can also draw the same layout in desktop applications using MyGo. Ported from Pele 1.13.0, it supports all 33 diagram types registered upstream and uses Mermaid 12.1.0 as its syntax baseline. The rendering core and command-line tool depend only on the Go standard library. The project requires Go 1.27.3 or later.
 
-在仓库根目录运行下面的命令即可生成 `flow.svg`。
+## Generate SVG from the command line
+
+Run the following command from the repository root to generate `flow.svg`:
 
 ```sh
 go run ./cmd/pele -o flow.svg <<'MERMAID'
 flowchart LR
-  A[读取源码] --> B[生成 SVG]
+  A[Read source] --> B[Generate SVG]
 MERMAID
 ```
 
-也可以运行 `go run ./cmd/pele -o flow.svg diagram.mmd` 从文件读取。省略 `-o` 会把 SVG 写到标准输出。错误写到标准错误，语法诊断会尽可能指向原始输入的行、列和片段。
+To read from a file and select a built-in theme, run `go run ./cmd/pele -theme agy-light -o flow.svg diagram.mmd`. Available themes are `pele-light`, `pele-dark`, `agy-light`, and `agy-dark`; the group names `pele` and `agy` are also accepted as shortcuts. The default is `pele-light`. Omit `-o` to write the SVG to standard output. Errors are written to standard error, and syntax diagnostics point to the line, column, and excerpt in the original input where possible.
 
-## 在 Go 中渲染
+## Render in Go
 
 ```go
 package main
@@ -28,7 +30,7 @@ import (
 )
 
 func main() {
-	result, err := pele.Render("flowchart LR\n  A[输入] --> B[输出]")
+	result, err := pele.Render("flowchart LR\n  A[Input] --> B[Output]")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -36,25 +38,29 @@ func main() {
 }
 ```
 
-`Result` 包含 SVG、画布尺寸、链接、Pele 图种 `Type` 和 Mermaid 检测名 `MermaidType`。例如 `graph TD` 对应 `flowchart` 和 `flowchart-v2`。要在多个宽度下绘制同一份源码，可先调用 `pele.Parse`，再对返回的 `*pele.Diagram` 调用 `Render` 或 `Layout`。每次布局可指定 `MaxWidth` 和文本测量函数，甘特图可用 `Options.Now` 固定当前时间。通过 `errors.As` 可取得 `*pele.Error` 的诊断字段。
+`Result` contains the SVG, canvas dimensions, links, the Pele diagram type (`Type`), and the detected Mermaid type (`MermaidType`). For example, `graph TD` corresponds to `flowchart` and `flowchart-v2`. To draw the same source at multiple widths, call `pele.Parse` once, then call `Render` or `Layout` on the returned `*pele.Diagram`. Each layout can specify `MaxWidth` and a text measurement function; use `Options.Now` to fix the current time for Gantt charts. Use `errors.As` to access the diagnostic fields of a `*pele.Error`.
 
-`Options.Theme` 设置 SVG 的语义配色，网页也可以通过 `--pele-fg`、`--pele-surface`、`--pele-series-1` 等 CSS 变量定制。`Options.Resources` 分别控制链接和图片。宿主可用 `Options.Icons` 和 `Options.Math` 提供矢量图元，供 SVG 与 MyGo 共用。
+`Options.Theme` sets the semantic colors used by SVG output. Pass a read-only built-in theme from `github.com/imuxin/pele-go/token/preset` (`preset.Light()`, `preset.Dark()`, `preset.AgyLight()`, or `preset.AgyDark()`), or use `preset.ByID` and `preset.Registry()` to look up themes by ID or group. Web pages can also customize colors through CSS variables such as `--pele-fg`, `--pele-surface`, and `--pele-series-1`. `Options.Resources` controls links and images independently. Hosts can use `Options.Icons` and `Options.Math` to provide vector elements shared by SVG and MyGo.
 
-## 在 MyGo 中显示
+## Display in MyGo
 
-在加载或修改源文本时调用 `pele.Parse`，在视图构建时调用 `ui.Diagram(c, parsed)`，其中 `ui` 指 `github.com/imuxin/pele-go/ui`。`theme.Apply` 与 `theme.Scoped` 分别设置窗口和子树主题。原生组件的 `DiagramProps` 支持链接回调 `OnLink` 和图片回调 `ResolveImage`。已有布局可通过 `Drawing` 传入组件，保留导出 SVG 时使用的图元坐标。
+Call `pele.Parse` when loading or editing the source text, then call `ui.Diagram(c, parsed)` when building the view, where `ui` refers to `github.com/imuxin/pele-go/ui`. Use `theme.Apply` to set the window theme and `theme.Scoped` to set the theme for a subtree. The native component's `DiagramProps` supports an `OnLink` callback for links and a `ResolveImage` callback for images. Pass an existing layout through `Drawing` to preserve the same element coordinates used when exporting SVG.
 
-交互画廊可编辑全部 33 类样例，切换亮暗主题，并通过 `Cmd+K` 或 `Ctrl+K` 跳转。
+The interactive gallery lets you edit examples of all 33 diagram types, switch between light and dark themes, and navigate with `Cmd+K` or `Ctrl+K`.
 
 ```sh
 go run ./examples/gallery
 GALLERY_SNAPSHOT_DIR=/tmp/pele-gallery go run ./examples/gallery
 ```
 
-Linux 画廊的文本渲染需要 Pango 和字体。安装方式及键盘操作见[画廊说明](examples/gallery/README.md)。
+On Linux, gallery text rendering requires Pango and fonts. See the [gallery guide](examples/gallery/README.md) for installation and keyboard shortcuts.
 
-## 验证与兼容范围
+## Verification and compatibility
 
-`make ci` 检查 gofmt、vet、全仓构建，并执行无缓存竞态测试和分层架构测试。`go test ./internal/compat` 单独重放固定版本的 522 个上游文档样例，覆盖全部图种。测试还核对类型别名、SVG 结构、几何、诊断，以及固定时钟下源码与已解析模型的重复渲染结果。可指定用例运行，例如 `go test ./internal/compat -run '^TestDocumentationCorpus$/^flowchart$/^example-007$'`。
+`make ci` checks gofmt, runs vet, builds the entire repository, and runs uncached race and layered architecture tests. `go test ./internal/compat` separately replays 522 examples from a pinned version of the upstream documentation corpus, covering every diagram type. The tests also check type aliases, SVG structure, geometry, diagnostics, and repeated rendering from source and parsed models with a fixed clock. To run a specific case, for example:
 
-引擎使用 Go 布局和字体测量，几何间距、连线路径和宿主字体会影响最终图像。兼容性证据和分层设计分别见[语料来源](internal/compat/testdata/README.md)与[架构说明](docs/architecture.md)。
+```sh
+go test ./internal/compat -run '^TestDocumentationCorpus$/^flowchart$/^example-007$'
+```
+
+The engine uses Go layout and text measurement; geometric spacing, connector paths, and host fonts can affect the final image. See the [corpus sources](internal/compat/testdata/README.md) for compatibility evidence and the [architecture guide](docs/architecture.md) for the layered design.

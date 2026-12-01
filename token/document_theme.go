@@ -27,9 +27,19 @@ func ThemeToDocument(t *Theme) Document {
 			}}
 		case *float32:
 			entries[path] = TokenEntry{Type: "dimension", Value: map[string]any{"value": *v, "unit": "px"}}
+		case radiusField:
+			entries[path] = TokenEntry{Type: "dimension", Value: map[string]any{"value": *v.dst, "unit": "px"}}
 		case *string:
 			if *v != "" {
 				entries[path] = TokenEntry{Type: "fontFamily", Value: *v}
+			}
+		case *EdgeStyle:
+			if *v != "" {
+				entries[path] = TokenEntry{Type: "string", Value: string(*v)}
+			}
+		case *ClusterStyle:
+			if *v != "" {
+				entries[path] = TokenEntry{Type: "string", Value: string(*v)}
 			}
 		}
 	}
@@ -39,8 +49,10 @@ func ThemeToDocument(t *Theme) Document {
 	}
 }
 
-// DocumentToTheme resolves a binding into a fresh theme. Unspecified fields
-// retain their zero values, and other tokens remain available as alias targets.
+// DocumentToTheme resolves a binding into a fresh theme. Unspecified color,
+// focus-ring and metric fields retain their zero values; omitted diagram tokens
+// fall back to Pele defaults (EdgeSmooth, ClusterTinted, and metrics.radius or
+// the default diagram radius). Other tokens remain available as alias targets.
 func DocumentToTheme(d Document, id string) (*Theme, error) {
 	binding, entries, err := d.selectTheme(id)
 	if err != nil {
@@ -60,8 +72,18 @@ func themeFromEntries(b ThemeBinding, entries TokenSet) (*Theme, error) {
 			return nil, fmt.Errorf("theme %q token %q: %w", b.ID, path, err)
 		}
 	}
+	if _, hasDiagramRadius := entries["diagram.radius"]; !hasDiagramRadius {
+		if _, hasMetricsRadius := entries["metrics.radius"]; hasMetricsRadius {
+			t.Diagram.Radius = t.Metrics.Radius
+		} else {
+			t.Diagram.Radius = defaultLight.Diagram.Radius
+		}
+	}
+	t.Diagram = t.Diagram.Normalized()
 	return t, nil
 }
+
+type radiusField struct{ dst *float32 }
 
 func assignField(field any, entry TokenEntry) error {
 	switch dest := field.(type) {
@@ -82,6 +104,13 @@ func assignField(field any, entry TokenEntry) error {
 		}
 		*dest, err = readNumber(n)
 		return err
+	case radiusField:
+		r, err := readDiagramRadius(entry)
+		if err != nil {
+			return err
+		}
+		*dest.dst = r
+		return nil
 	case *string:
 		if entry.Type != "fontFamily" {
 			return fmt.Errorf("expected fontFamily, got %q", entry.Type)
@@ -92,6 +121,28 @@ func assignField(field any, entry TokenEntry) error {
 			*dest = fonts[0]
 		}
 		return err
+	case *EdgeStyle:
+		s, err := readStringToken(entry)
+		if err != nil {
+			return err
+		}
+		style, ok := ParseEdgeStyle(s)
+		if !ok {
+			return fmt.Errorf("invalid edge style %q", s)
+		}
+		*dest = style
+		return nil
+	case *ClusterStyle:
+		s, err := readStringToken(entry)
+		if err != nil {
+			return err
+		}
+		style, ok := ParseClusterStyle(s)
+		if !ok {
+			return fmt.Errorf("invalid cluster style %q", s)
+		}
+		*dest = style
+		return nil
 	default:
 		panic(fmt.Sprintf("unsupported theme field %T", dest))
 	}
@@ -125,6 +176,9 @@ func (t *Theme) fields() iter.Seq2[string, any] {
 			{"metrics.spacing", &t.Metrics.Spacing},
 			{"metrics.font-size", &t.Metrics.FontSize},
 			{"metrics.font", &t.Metrics.Font},
+			{"diagram.radius", radiusField{&t.Diagram.Radius}},
+			{"diagram.edgeStyle", &t.Diagram.EdgeStyle},
+			{"diagram.clusterStyle", &t.Diagram.ClusterStyle},
 		} {
 			if !yield(slot.path, slot.field) {
 				return
@@ -225,4 +279,45 @@ func readFontFamilies(value any) ([]string, error) {
 		families[i] = name
 	}
 	return families, nil
+}
+
+func readDiagramRadius(entry TokenEntry) (float32, error) {
+	var (
+		v   float32
+		err error
+	)
+	switch entry.Type {
+	case "dimension":
+		var n json.Number
+		n, _, err = readQuantity(entry.Value, "px")
+		if err != nil {
+			return 0, err
+		}
+		v, err = readNumber(n)
+	case "number":
+		v, err = readNumber(entry.Value)
+	default:
+		return 0, fmt.Errorf("expected dimension or number, got %q", entry.Type)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if v < 0 {
+		return 0, fmt.Errorf("diagram radius must be nonnegative, got %g", v)
+	}
+	if v == 0 {
+		v = 0
+	}
+	return v, nil
+}
+
+func readStringToken(entry TokenEntry) (string, error) {
+	if entry.Type != "" && entry.Type != "string" {
+		return "", fmt.Errorf("expected string, got %q", entry.Type)
+	}
+	s, ok := entry.Value.(string)
+	if !ok {
+		return "", fmt.Errorf("expected a string, got %T", entry.Value)
+	}
+	return s, nil
 }

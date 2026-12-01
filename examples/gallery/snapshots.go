@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
@@ -17,20 +18,59 @@ import (
 	"github.com/imuxin/pele-go/ui"
 )
 
+type snapshotTarget struct {
+	dir  string
+	agy  bool
+	dark bool
+}
+
+func snapshotTargets(themeEnv string) ([]snapshotTarget, error) {
+	pele := []snapshotTarget{
+		{dir: "light"},
+		{dir: "dark", dark: true},
+	}
+	agy := []snapshotTarget{
+		{dir: "agy-light", agy: true},
+		{dir: "agy-dark", agy: true, dark: true},
+	}
+	switch strings.ToLower(strings.TrimSpace(themeEnv)) {
+	case "", "pele":
+		return pele, nil
+	case "agy":
+		return agy, nil
+	case "all":
+		return append(pele, agy...), nil
+	default:
+		return nil, fmt.Errorf("unsupported GALLERY_THEME %q (want pele, agy, or all)", themeEnv)
+	}
+}
+
 func exportGallery(dir string) error {
+	targets, err := snapshotTargets(os.Getenv("GALLERY_THEME"))
+	if err != nil {
+		return err
+	}
 	if err := checkSnapshotText(); err != nil {
 		return err
 	}
 
 	written := 0
 	var problems []error
-	for _, appearance := range []string{"light", "dark"} {
-		out := filepath.Join(dir, appearance)
+	for _, target := range targets {
+		out := filepath.Join(dir, target.dir)
 		if err := os.MkdirAll(out, 0o755); err != nil {
 			return err
 		}
 		tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
-		if appearance == "dark" {
+		if target.agy {
+			if err := tt.Click("Agy"); err != nil {
+				return err
+			}
+			if seg, ok := tt.AccessByRole(mygo.RoleRadio, "Agy"); !ok || !seg.Checked {
+				return errors.New("agy theme did not activate")
+			}
+		}
+		if target.dark {
 			if err := tt.Click("Dark mode"); err != nil {
 				return err
 			}

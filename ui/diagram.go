@@ -70,6 +70,7 @@ func Diagram(c *mygo.Context, parsed *pele.Diagram, props ...DiagramProps) mygo.
 	}
 	if key.drawing == nil {
 		key.parsed = parsed
+		key.diagram = tokens.Diagram.Normalized()
 		if positiveSize(options.LayoutWidth) > 0 {
 			key.maxWidth = options.LayoutWidth
 		}
@@ -107,6 +108,7 @@ type diagramLayoutKey struct {
 	drawing  *scene.Drawing
 	maxWidth float64
 	font     mygo.Font
+	diagram  token.DiagramStyle
 }
 
 type diagramState struct {
@@ -145,7 +147,10 @@ func layoutDiagram(key diagramLayoutKey, resources scene.ResourcePolicy) diagram
 		drawing = *key.drawing
 	} else {
 		drawing, state.err = key.parsed.Layout(pele.Options{
-			MaxWidth: key.maxWidth, Measurer: labels.measure, Resources: resources,
+			MaxWidth:  key.maxWidth,
+			Measurer:  labels.measure,
+			Resources: resources,
+			Theme:     &token.Theme{Diagram: key.diagram},
 		})
 		if state.err != nil {
 			return state

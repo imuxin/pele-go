@@ -222,6 +222,51 @@ func TestSVGSeriesOverridesTransparencyAndInkAgainst(t *testing.T) {
 	assertAttrs(t, defaultRoot.Children[0], map[string]string{"fill": "var(--pele-series-1,#112233)"})
 }
 
+func TestSVGPathRoundCapAndThemeRadius(t *testing.T) {
+	cmds := []scene.PathCmd{
+		{Op: scene.PathMove, X: 1, Y: 2},
+		{Op: scene.PathLine, X: 10, Y: 2},
+		{Op: scene.PathQuad, X1: 15, Y1: 2, X: 15, Y: 8},
+		{Op: scene.PathCube, X1: 15, Y1: 14, X2: 25, Y2: 14, X: 30, Y: 8},
+		{Op: scene.PathClose},
+	}
+	d := scene.Drawing{Width: 120, Height: 60}
+	d.Path(cmds, scene.Style{ID: "curve", Width: 2, RoundCap: true})
+	cmds[0].X = 999 // verify Path cloned input slice
+	d.Path(nil, scene.Style{ID: "empty", Href: "#skip"})
+	d.Polyline([]scene.Point{{X: 2, Y: 20}, {X: 20, Y: 20}}, scene.Style{RoundCap: true})
+	d.Polygon([]scene.Point{{X: 2, Y: 30}, {X: 12, Y: 30}, {X: 7, Y: 40}}, scene.Style{RoundCap: true})
+	d.Elements = append(d.Elements,
+		scene.Element{Kind: "rect", X: 40, Y: 10, W: 30, H: 20, R: 9, ThemeRadius: true, Style: scene.Style{RoundCap: true}},
+		scene.Element{Kind: "rect", X: 80, Y: 10, W: 6, H: 20, ThemeRadius: true},
+	)
+
+	rounded := token.Default().Clone()
+	rounded.Diagram.Radius = 4
+	root := parseSVG(t, render(t, d, scene.SVGOptions{Theme: rounded}))
+	if len(root.Children) != 5 {
+		t.Fatalf("got %d SVG children, want 5 (empty path should be skipped)", len(root.Children))
+	}
+	assertAttrs(t, root.Children[0], map[string]string{
+		"d":               "M 1,2 L 10,2 Q 15,2 15,8 C 15,14 25,14 30,8 Z",
+		"fill":            "none",
+		"stroke":          "var(--pele-line," + rounded.CSS("line") + ")",
+		"stroke-width":    "2",
+		"stroke-linecap":  "round",
+		"stroke-linejoin": "round",
+	})
+	assertAttrs(t, root.Children[1], map[string]string{"stroke-linecap": "round", "stroke-linejoin": "round"})
+	assertAttrs(t, root.Children[2], map[string]string{"stroke-linecap": "round", "stroke-linejoin": "round"})
+	assertAttrs(t, root.Children[3], map[string]string{"rx": "4", "stroke-linecap": "", "stroke-linejoin": ""})
+	assertAttrs(t, root.Children[4], map[string]string{"rx": "3"})
+
+	sharp := token.Default().Clone()
+	sharp.Diagram.Radius = 0
+	sharpRoot := parseSVG(t, render(t, d, scene.SVGOptions{Theme: sharp}))
+	assertAttrs(t, sharpRoot.Children[3], map[string]string{"rx": ""})
+	assertAttrs(t, sharpRoot.Children[4], map[string]string{"rx": ""})
+}
+
 type svgNode struct {
 	XMLName  xml.Name
 	Attrs    []xml.Attr `xml:",any,attr"`

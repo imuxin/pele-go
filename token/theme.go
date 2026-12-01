@@ -49,6 +49,7 @@ type Theme struct {
 	Controls        ControlColors
 	FocusRing       FocusRing
 	Metrics         Metrics
+	Diagram         DiagramStyle
 }
 
 // Clone returns an independent copy of t. A nil receiver returns nil.
@@ -118,6 +119,7 @@ var defaultLight = Theme{
 	},
 	FocusRing: FocusRing{Color: OKLCHA(.55, .18, 260, .88), InvalidColor: MustHex("#b22e30"), Width: 2, Offset: 1},
 	Metrics:   Metrics{Radius: 4, Spacing: 4, FontSize: 14},
+	Diagram:   DiagramStyle{Radius: 4, EdgeStyle: EdgeSmooth, ClusterStyle: ClusterTinted},
 }
 
 // Default returns the read-only light preset. Clone it before customization.

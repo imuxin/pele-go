@@ -9,6 +9,7 @@ import (
 
 	"github.com/imuxin/pele-go"
 	"github.com/imuxin/pele-go/scene"
+	"github.com/imuxin/pele-go/token"
 )
 
 func TestSVGImages(t *testing.T) {
@@ -98,12 +99,53 @@ func TestSVGTextTooltip(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := pele.Result{SVG: svg, Type: kind.canonical, MermaidType: kind.mermaid, Width: drawing.Width, Height: drawing.Height}
-	content := checkSVG(t, result, drawing, kind)
+	content := checkSVG(t, result, drawing, kind, nil)
 	if len(content.labels) != 1 || content.labels[0].text != "First line Second line" {
 		t.Errorf("visible text = %+v, want only the two rendered lines", content.labels)
 	}
 	if !slices.Equal(content.metadata, []svgMetadata{{kind: "title", text: "Inspect & follow"}}) {
 		t.Errorf("text tooltip metadata = %+v", content.metadata)
+	}
+}
+
+func TestSVGPathAndThemeRadius(t *testing.T) {
+	drawing := scene.Drawing{Width: 160, Height: 80}
+	drawing.Path([]scene.PathCmd{
+		{Op: scene.PathMove, X: 4, Y: 10},
+		{Op: scene.PathLine, X: 20, Y: 10},
+		{Op: scene.PathQuad, X1: 30, Y1: 10, X: 30, Y: 20},
+		{Op: scene.PathCube, X1: 30, Y1: 30, X2: 50, Y2: 30, X: 60, Y: 20},
+		{Op: scene.PathClose},
+	}, scene.Style{ID: "edge-1", Class: "pele-edge smooth", Width: 1.5, Dash: []float64{4, 2}, RoundCap: true})
+	drawing.Elements = append(drawing.Elements,
+		scene.Element{Kind: "rect", X: 70, Y: 10, W: 30, H: 20, ThemeRadius: true},
+		scene.Element{Kind: "rect", X: 110, Y: 10, W: 6, H: 20, ThemeRadius: true},
+		scene.Element{Kind: "rect", X: 70, Y: 40, W: 30, H: 20, R: 6},
+		scene.Element{Kind: "rect", X: 110, Y: 40, W: 30, H: 20, R: 0},
+	)
+	checkDrawing(t, drawing)
+
+	kind := diagramType{"flowchart", "flowchart-v2"}
+	sharp := token.Default().Clone()
+	sharp.Diagram.Radius = 0
+	for _, tc := range []struct {
+		name  string
+		theme *token.Theme
+	}{
+		{"default-theme", nil},
+		{"sharp-theme", sharp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svg, err := scene.SVG(drawing, scene.SVGOptions{Type: kind.canonical, Theme: tc.theme})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := pele.Result{SVG: svg, Type: kind.canonical, MermaidType: kind.mermaid, Width: drawing.Width, Height: drawing.Height}
+			content := checkSVG(t, result, drawing, kind, tc.theme)
+			if content.routes != 1 || content.shapes != 4 {
+				t.Errorf("got %d routes and %d shapes, want 1 route and 4 shapes", content.routes, content.shapes)
+			}
+		})
 	}
 }
 
@@ -119,5 +161,5 @@ func inspectSVG(t *testing.T, source string, kind diagramType, opts pele.Options
 	if fromModel := renderModel(t, model, opts); !reflect.DeepEqual(result, fromModel) {
 		t.Error("Render and model.Render differ")
 	}
-	return checkSVG(t, result, drawing, kind), result
+	return checkSVG(t, result, drawing, kind, opts.Theme), result
 }

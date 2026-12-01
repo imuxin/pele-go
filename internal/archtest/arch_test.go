@@ -202,7 +202,7 @@ func allowedImport(from, to boundary) bool {
 	}
 	switch from.layer {
 	case cli:
-		return to.layer == core
+		return to.layer == core || to.layer == tokens || to.layer == presets
 	case core:
 		return to.layer == diagram || to.layer == syntax || to.layer == scene || to.layer == tokens
 	case diagram:
@@ -277,6 +277,8 @@ func TestImportDirections(t *testing.T) {
 		allowed  bool
 	}{
 		{"cmd/pele", ".", true},
+		{"cmd/pele", "token", true},
+		{"cmd/pele", "token/preset", true},
 		{"cmd/pele", "theme", false},
 		{"cmd/pele", "cmd/other", false},
 		{".", "internal/diagrams/pie", true},

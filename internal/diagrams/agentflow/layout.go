@@ -97,11 +97,7 @@ func drawTitle(d *scene.Drawing, title string, opts scene.Options) {
 		}
 	}
 	for _, e := range elements {
-		e.X, e.Y = e.X+x, e.Y+top
-		for i := range e.Points {
-			e.Points[i].X += x
-			e.Points[i].Y += top
-		}
+		e.Translate(x, top)
 		d.Elements = append(d.Elements, e)
 	}
 }

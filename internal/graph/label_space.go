@@ -12,10 +12,13 @@ type labelObstacle struct {
 	label int // one-based index for the locations of end labels still being placed
 }
 
-func (l *layout) labelObstacles(edges []scene.Element) []labelObstacle {
+func (l *layout) labelObstacles(edges []scene.Element, clusterTitles []frame) []labelObstacle {
 	var obstacles []labelObstacle
 	add := func(box frame) { obstacles = append(obstacles, labelObstacle{box: box}) }
 	for _, edge := range edges {
+		if edge.Style.Class == edgeCasingClass {
+			continue
+		}
 		stroke := edge.Style.Width / 2
 		if edge.Style.Stroke == "none" {
 			if edge.Style.Fill == "none" {
@@ -25,10 +28,18 @@ func (l *layout) labelObstacles(edges []scene.Element) []labelObstacle {
 		}
 		switch edge.Kind {
 		case "polyline":
-			for i, a := range edge.Points[:len(edge.Points)-1] {
-				add(betweenPoints(a, edge.Points[i+1]).outset(stroke))
+			for i := 0; i+1 < len(edge.Points); i++ {
+				add(betweenPoints(edge.Points[i], edge.Points[i+1]).outset(stroke))
+			}
+		case "path":
+			pts := samplePath(edge.Path)
+			for i := 0; i+1 < len(pts); i++ {
+				add(betweenPoints(pts[i], pts[i+1]).outset(stroke))
 			}
 		case "polygon":
+			if len(edge.Points) == 0 {
+				continue
+			}
 			box := betweenPoints(edge.Points[0], edge.Points[0])
 			for _, p := range edge.Points[1:] {
 				box = box.union(betweenPoints(p, p))
@@ -43,11 +54,8 @@ func (l *layout) labelObstacles(edges []scene.Element) []labelObstacle {
 			add(v.frame.outset(v.style.Width / 2))
 		}
 	}
-	for _, id := range l.order[1:] {
-		v := l.vertices[id]
-		if v.title.h > 0 {
-			add(frame{x: v.x + groupPad, y: v.y + 14, w: v.title.w, h: v.title.h})
-		}
+	for _, titleBox := range clusterTitles {
+		add(titleBox)
 	}
 	return obstacles
 }

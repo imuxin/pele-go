@@ -43,12 +43,7 @@ func completeTitle(d scene.Drawing, title string, opts scene.Options) scene.Draw
 		}
 	}
 	for _, el := range elements {
-		el.X, el.Y = el.X+x, el.Y+top
-		el.Points = slices.Clone(el.Points)
-		for i := range el.Points {
-			el.Points[i].X += x
-			el.Points[i].Y += top
-		}
+		el.Translate(x, top)
 		d.Elements = append(d.Elements, el)
 	}
 	return d

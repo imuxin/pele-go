@@ -125,10 +125,14 @@ func TestLayoutUsecaseGeometry(t *testing.T) {
 		t.Fatal("missing business slash, dotted note line or hollow generalization triangle")
 	}
 	e := byID["starts"]
-	if e.Kind != "polyline" || e.Style.Stroke != "#06c" || e.Style.Width != 4 || len(e.Style.Dash) != 2 {
+	if (e.Kind != "polyline" && e.Kind != "path") || e.Style.Stroke != "#06c" || e.Style.Width != 4 || len(e.Style.Dash) != 2 {
 		t.Fatalf("wrong named association geometry: %+v", e)
 	}
-	if start, arm := e.Points[0], actorArms.Points[1]; math.Hypot(start.X-arm.X, start.Y-arm.Y) > 1e-8 {
+	start, ok := edgeStartPoint(e)
+	if !ok {
+		t.Fatalf("named association has no geometry: %+v", e)
+	}
+	if arm := actorArms.Points[1]; math.Hypot(start.X-arm.X, start.Y-arm.Y) > 1e-8 {
 		t.Fatalf("association starts at %v, want it attached to the actor's hand at %v", start, arm)
 	}
 	if !slices.Equal(activeSession, []string{"active", "session"}) || !labels["Requires an "] {
@@ -179,6 +183,65 @@ func TestUsecasePlainAndMarkdownLabels(t *testing.T) {
 	if labels["**Literal**"].Kind != "text" || first.Kind != "text" || math.Abs(first.X-second.X) > 1e-8 || first.Y >= second.Y {
 		t.Fatalf("literal markers or the physical Markdown line break were lost: %+v", labels)
 	}
+}
+
+func TestActorPathEndAttachmentAndMarkerSync(t *testing.T) {
+	d := parseUsecaseTest(t, `usecase-beta
+Checkout("Place order")
+Refund("Refund order")
+actor Reviewer("Senior reviewer with long caption")
+Checkout e1@--> Reviewer
+Refund e2@--> Reviewer
+`)
+	out, err := d.Layout(scene.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var arms scene.Element
+	for _, e := range out.Elements {
+		if e.Style.Class == "usecase-actor usecase-actor-normal" && e.Kind == "polyline" && len(e.Points) == 2 && e.Points[0].Y == e.Points[1].Y {
+			arms = e
+		}
+	}
+	if arms.Kind != "polyline" {
+		t.Fatal("missing actor arms")
+	}
+	leftHand := arms.Points[0]
+	for _, id := range []string{"e1", "e2"} {
+		idx := slices.IndexFunc(out.Elements, func(e scene.Element) bool { return e.Style.ID == id })
+		if idx < 0 || idx+1 >= len(out.Elements) {
+			t.Fatalf("missing edge %q or its marker", id)
+		}
+		edge := out.Elements[idx]
+		marker := out.Elements[idx+1]
+		if edge.Kind != "path" {
+			t.Fatalf("expected smooth path for %q, got %+v", id, edge)
+		}
+		if marker.Kind != "polygon" || len(marker.Points) != 3 {
+			t.Fatalf("expected arrowhead marker after %q, got %+v", id, marker)
+		}
+		if tip := marker.Points[0]; math.Hypot(tip.X-leftHand.X, tip.Y-leftHand.Y) > 1e-6 {
+			t.Fatalf("edge %q marker tip at %v, want actor hand %v", id, tip, leftHand)
+		}
+		end := edge.Path[len(edge.Path)-1]
+		if math.Abs(end.Y-leftHand.Y) > 1e-6 || end.X >= leftHand.X {
+			t.Fatalf("edge %q shaft end at (%g,%g) is not aligned behind hand %v", id, end.X, end.Y, leftHand)
+		}
+	}
+}
+
+func edgeStartPoint(e scene.Element) (scene.Point, bool) {
+	switch e.Kind {
+	case "polyline":
+		if len(e.Points) > 0 {
+			return e.Points[0], true
+		}
+	case "path":
+		if len(e.Path) > 0 {
+			return scene.Point{X: e.Path[0].X, Y: e.Path[0].Y}, true
+		}
+	}
+	return scene.Point{}, false
 }
 
 func parseUsecaseTest(t *testing.T, src string) *diagram {

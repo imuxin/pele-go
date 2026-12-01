@@ -173,3 +173,76 @@ func TestSceneClockTitleAndLinks(t *testing.T) {
 type modelFunc func(scene.Options) (scene.Drawing, error)
 
 func (f modelFunc) Layout(opts scene.Options) (scene.Drawing, error) { return f(opts) }
+
+func TestDiagramStylePropagationAndPathLinks(t *testing.T) {
+	var seen scene.Options
+	diagram := &Diagram{kind: "flowchart", mermaidType: "flowchart", model: modelFunc(func(opts scene.Options) (scene.Drawing, error) {
+		seen = opts
+		d := scene.Drawing{Width: 64, Height: 48}
+		d.Path([]scene.PathCmd{
+			{Op: scene.PathMove, X: 4, Y: 24},
+			{Op: scene.PathCube, X1: 20, Y1: 4, X2: 44, Y2: 4, X: 60, Y: 24},
+		}, scene.Style{ID: "edge", Href: "#edge"})
+		d.Path(nil, scene.Style{ID: "empty", Href: "#empty"})
+		return d, nil
+	})}
+
+	if _, err := diagram.Layout(); err != nil {
+		t.Fatal(err)
+	}
+	if want := token.Default().Diagram.Normalized(); seen.Diagram != want {
+		t.Fatalf("default Layout Diagram = %+v, want %+v", seen.Diagram, want)
+	}
+
+	custom := token.Default().Clone()
+	custom.Diagram = token.DiagramStyle{Radius: -2, EdgeStyle: " ORTHOGONAL ", ClusterStyle: "HEADER"}
+	result, err := diagram.Render(Options{Theme: custom})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStyle := token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeOrthogonal, ClusterStyle: token.ClusterHeader}
+	if seen.Diagram != wantStyle {
+		t.Fatalf("custom Render Diagram = %+v, want %+v", seen.Diagram, wantStyle)
+	}
+	wantLinks := []LinkInfo{{ID: "edge", Href: "#edge"}}
+	if !reflect.DeepEqual(result.Links, wantLinks) {
+		t.Fatalf("Links = %+v, want %+v", result.Links, wantLinks)
+	}
+}
+
+func TestCompleteTitleTranslatesPath(t *testing.T) {
+	cmds := []scene.PathCmd{
+		{Op: scene.PathMove, X: 4, Y: 10},
+		{Op: scene.PathQuad, X1: 12, Y1: 2, X: 20, Y: 10},
+		{Op: scene.PathCube, X1: 24, Y1: 18, X2: 30, Y2: 18, X: 36, Y: 10},
+		{Op: scene.PathClose},
+	}
+	d := scene.Drawing{Width: 40, Height: 30}
+	d.Path(cmds, scene.Style{Stroke: "accent"})
+	origPath := slices.Clone(d.Elements[0].Path)
+
+	opts := scene.Options{
+		FontSize: 16,
+		Padding:  8,
+		Measurer: func(string, float64) float64 { return 84 },
+	}
+	got := completeTitle(d, "Wide Title", opts)
+	if got.Width != 100 || got.Height != 70 {
+		t.Fatalf("dimensions = %g×%g, want 100×70", got.Width, got.Height)
+	}
+	if len(got.Elements) != 2 || got.Elements[1].Kind != "path" {
+		t.Fatalf("elements = %+v, want title + path", got.Elements)
+	}
+	wantPath := []scene.PathCmd{
+		{Op: scene.PathMove, X: 34, Y: 50},
+		{Op: scene.PathQuad, X1: 42, Y1: 42, X: 50, Y: 50},
+		{Op: scene.PathCube, X1: 54, Y1: 58, X2: 60, Y2: 58, X: 66, Y: 50},
+		{Op: scene.PathClose},
+	}
+	if !slices.Equal(got.Elements[1].Path, wantPath) {
+		t.Fatalf("translated Path = %+v, want %+v", got.Elements[1].Path, wantPath)
+	}
+	if !slices.Equal(d.Elements[0].Path, origPath) {
+		t.Errorf("input drawing Path mutated: %+v", d.Elements[0].Path)
+	}
+}

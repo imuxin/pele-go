@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/imuxin/pele-go/scene"
+	"github.com/imuxin/pele-go/token"
 )
 
 func TestFlowDirections(t *testing.T) {
@@ -192,4 +193,78 @@ style Team fill:#def`)
 
 func containsPoint(frame scene.Element, p scene.Point) bool {
 	return p.X >= frame.X && p.Y >= frame.Y && p.X <= frame.X+frame.W && p.Y <= frame.Y+frame.H
+}
+
+func TestFlowchartPathTitleTranslationAndCurves(t *testing.T) {
+	source := "---\ntitle: Smooth Routing\n---\n" + `flowchart TB
+A[Root] e1@--> B[Left]
+A e2@--> C[Right]
+e1@{ curve: orthogonal }
+e2@{ curve: linear }
+`
+	m := parseForTest(t, source)
+	d := renderForTest(t, m, scene.Options{})
+	e1 := findElement(t, d, "e1")
+	e2 := findElement(t, d, "e2")
+	if e1.Kind != "polyline" || e1.Style.RoundCap || len(e1.Points) < 2 {
+		t.Fatalf("curve: orthogonal must produce crisp polyline: %+v", e1)
+	}
+	for i := 0; i+1 < len(e1.Points); i++ {
+		if math.Abs(e1.Points[i].X-e1.Points[i+1].X) > 1e-6 && math.Abs(e1.Points[i].Y-e1.Points[i+1].Y) > 1e-6 {
+			t.Fatalf("curve: orthogonal has diagonal segment: %v -> %v", e1.Points[i], e1.Points[i+1])
+		}
+	}
+	if e2.Kind != "polyline" || len(e2.Points) < 2 {
+		t.Fatalf("curve: linear must produce polyline: %+v", e2)
+	}
+
+	// Without explicit curve, edges inherit theme Diagram.EdgeStyle and translate with title.
+	smoothModel := parseForTest(t, "---\ntitle: Smooth Fanout\n---\nflowchart TB\nA[Start] --> B[Left]\nA --> C[Right]\n")
+	smooth := renderForTest(t, smoothModel, scene.Options{})
+	aBox := elementBox(findElement(t, smooth, "A"))
+	leftEdge := findElement(t, smooth, "L_A_B_0")
+	if leftEdge.Kind != "path" || len(leftEdge.Path) < 2 {
+		t.Fatalf("default smooth fanout should emit path edge: %+v", leftEdge)
+	}
+	startY := leftEdge.Path[0].Y
+	if math.Abs(startY-(aBox.y+aBox.h)) > 1 {
+		t.Fatalf("titled smooth path did not translate with node A: startY=%g, A bottom=%g", startY, aBox.y+aBox.h)
+	}
+	ortho := renderForTest(t, smoothModel, scene.Options{Diagram: token.DiagramStyle{EdgeStyle: token.EdgeOrthogonal}})
+	if e := findElement(t, ortho, "L_A_B_0"); e.Kind != "polyline" || e.Style.RoundCap {
+		t.Fatalf("flowchart without explicit curve did not inherit EdgeOrthogonal: %+v", e)
+	}
+}
+
+func TestExtendedShapeSmoothPathSnappingAndCasing(t *testing.T) {
+	source := `flowchart LR
+A@{ shape: stored-data, label: "Entries" } --> B@{ shape: manual-file, label: "Upper" }
+A --> C@{ shape: manual-file, label: "Lower" }
+D[Other] --> B
+D --> C
+`
+	d := renderForTest(t, parseForTest(t, source), scene.Options{})
+	aBox := elementBox(findElement(t, d, "A"))
+	cBox := elementBox(findElement(t, d, "C"))
+	idx := slices.IndexFunc(d.Elements, func(e scene.Element) bool { return e.Style.ID == "L_A_C_0" })
+	if idx < 0 || idx+1 >= len(d.Elements) {
+		t.Fatal("missing L_A_C_0 or its arrowhead marker")
+	}
+	edge, marker := d.Elements[idx], d.Elements[idx+1]
+	if edge.Kind != "path" || len(edge.Path) < 2 {
+		t.Fatalf("expected smooth path for L_A_C_0, got %+v", edge)
+	}
+	start := scene.Point{X: edge.Path[0].X, Y: edge.Path[0].Y}
+	if start.X >= aBox.x+aBox.w-1 {
+		t.Fatalf("smooth path L_A_C_0 missed concave side of stored-data: start=%v, box=%+v", start, aBox)
+	}
+	if marker.Style.Class != "pele-marker" || len(marker.Points) != 3 {
+		t.Fatalf("expected arrowhead marker after L_A_C_0, got %+v", marker)
+	}
+	if tip := marker.Points[0]; tip.X <= cBox.x+1 {
+		t.Fatalf("smooth path marker missed slanted side of manual-file: tip=%v, box=%+v", tip, cBox)
+	}
+	if !slices.ContainsFunc(d.Elements, func(e scene.Element) bool { return e.Style.Class == "pele-edge-casing" }) {
+		t.Fatal("expected pele-edge-casing to be preserved for crossing smooth edges")
+	}
 }

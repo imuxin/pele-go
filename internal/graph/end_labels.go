@@ -21,43 +21,36 @@ type labelEnd struct {
 	straight                 bool
 }
 
-func appendEndLabel(labels []relationLabel, route []scene.Point, text textBlock, mark marker, width float64, start, loop bool) []relationLabel {
+func appendEndLabel(labels []relationLabel, ep edgePath, text textBlock, mark marker, width float64, start, loop bool) []relationLabel {
 	if text.h == 0 {
 		return labels
 	}
-	i, step := 0, 1
-	side := 1.0
-	if !start {
-		i, step, side = len(route)-1, -1, -1
+	var tip, tangent scene.Point
+	var length, side float64
+	var straight bool
+	if start {
+		tip = scene.Point{X: ep.sx, Y: ep.sy}
+		tangent = scene.Point{X: -ep.sdx, Y: -ep.sdy}
+		length, side, straight = ep.startRun, ep.startBendSide, ep.startStraight
+	} else {
+		tip = scene.Point{X: ep.ex, Y: ep.ey}
+		tangent = scene.Point{X: -ep.edx, Y: -ep.edy}
+		length, side, straight = ep.endRun, ep.endBendSide, ep.endStraight
 	}
-	tip, next := route[i], route[i+step]
-	length := distance(tip, next)
-	if !positive(length) {
+	if !positive(length) || (tangent.X == 0 && tangent.Y == 0) {
 		return labels
 	}
-	end := labelEnd{
-		tangent: scene.Point{X: (next.X - tip.X) / length, Y: (next.Y - tip.Y) / length},
-		length:  length, side: side, reach: mark.reach(), gap: max(labelLineGap, width/2+1), straight: true,
+	if loop {
+		// The two legs of a loop face one another on the inside.
+		side = -side
 	}
-	for j := i + 2*step; j >= 0 && j < len(route); j += step {
-		prev, p := route[j-step], route[j]
-		dx, dy := p.X-prev.X, p.Y-prev.Y
-		turn := end.tangent.X*dy - end.tangent.Y*dx
-		if math.Abs(turn) > 1e-6 {
-			end.side = math.Copysign(1, turn)
-			if loop {
-				// The two legs of a loop face one another on the inside.
-				end.side = -end.side
-			}
-			end.straight = false
-			break
-		}
-		forward := end.tangent.X*dx + end.tangent.Y*dy
-		if forward <= 0 {
-			end.straight = false
-			break
-		}
-		end.length += forward
+	end := labelEnd{
+		tangent:  tangent,
+		length:   length,
+		side:     side,
+		reach:    mark.reach(),
+		gap:      max(labelLineGap, width/2+1),
+		straight: straight,
 	}
 	return append(labels, relationLabel{text: text, at: tip, end: end})
 }
@@ -66,7 +59,7 @@ func (b textBlock) endLabelRoom(reach float64) scene.Point {
 	if b.h == 0 {
 		return scene.Point{}
 	}
-	return scene.Point{X: reach + b.w + 14, Y: reach + b.h + 14}
+	return scene.Point{X: reach + b.w + 18, Y: reach + b.h + 14}
 }
 
 func (b textBlock) labelBox(center scene.Point) frame {
@@ -103,14 +96,14 @@ func (l relationLabel) candidates() [6]frame {
 	return boxes
 }
 
-func (l *layout) drawRelationLabels(d *scene.Drawing, labels []relationLabel, edges []scene.Element) {
+func (l *layout) drawRelationLabels(d *scene.Drawing, labels []relationLabel, edges []scene.Element, clusterTitles []frame) {
 	if !slices.ContainsFunc(labels, func(label relationLabel) bool { return label.end.length > 0 }) {
 		for _, label := range labels {
 			label.text.drawRelationLabel(d, label.text.labelBox(label.at), true)
 		}
 		return
 	}
-	occupied := l.labelObstacles(edges)
+	occupied := l.labelObstacles(edges, clusterTitles)
 	choices := make([][6]frame, len(labels))
 	for i, label := range labels {
 		if label.end.length == 0 {

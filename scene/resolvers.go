@@ -68,7 +68,7 @@ func (r *labelResolvers) resolve(key resolverKey) *Drawing {
 		d.Elements = slices.Clone(d.Elements)
 		for i := range d.Elements {
 			e := &d.Elements[i]
-			e.Points, e.Style.Dash = slices.Clone(e.Points), slices.Clone(e.Style.Dash)
+			e.Points, e.Path, e.Style.Dash = slices.Clone(e.Points), slices.Clone(e.Path), slices.Clone(e.Style.Dash)
 		}
 		found = &d
 	}
@@ -172,7 +172,7 @@ func (o Options) placeGlyph(glyph *Drawing, x, y, w, h float64, class string, s 
 				switch e.Kind {
 				case "text":
 					e.Size = scale * positive(e.Size, defaultFontSize)
-				case "rect", "ellipse", "polyline", "polygon", "image":
+				case "rect", "ellipse", "polyline", "polygon", "path", "image":
 				default:
 					continue
 				}
@@ -181,6 +181,10 @@ func (o Options) placeGlyph(glyph *Drawing, x, y, w, h float64, class string, s 
 				e.Points = slices.Clone(e.Points)
 				for i, p := range e.Points {
 					e.Points[i] = Point{X: left + scale*p.X, Y: top + scale*p.Y}
+				}
+				e.Path = slices.Clone(e.Path)
+				for i, cmd := range e.Path {
+					e.Path[i] = transformPathCmd(cmd, left, top, scale)
 				}
 				e.Style.Width *= scale
 				e.Style.Dash = slices.Clone(e.Style.Dash)
@@ -193,11 +197,11 @@ func (o Options) placeGlyph(glyph *Drawing, x, y, w, h float64, class string, s 
 				}
 				if e.Style.Fill == "" || strings.EqualFold(e.Style.Fill, "currentColor") {
 					e.Style.Fill = ink
-					if e.Kind == "polyline" {
+					if e.Kind == "polyline" || e.Kind == "path" {
 						e.Style.Fill = "none"
 					}
 				}
-				if strings.EqualFold(e.Style.Stroke, "currentColor") || e.Kind == "polyline" && e.Style.Stroke == "" {
+				if strings.EqualFold(e.Style.Stroke, "currentColor") || (e.Kind == "polyline" || e.Kind == "path") && e.Style.Stroke == "" {
 					e.Style.Stroke = ink
 				}
 				if s.ID != "" && (s.Href != "" || s.Note != "") {
@@ -217,4 +221,19 @@ func (o Options) placeGlyph(glyph *Drawing, x, y, w, h float64, class string, s 
 			}
 		}
 	}
+}
+
+func transformPathCmd(cmd PathCmd, left, top, scale float64) PathCmd {
+	switch cmd.Op {
+	case PathMove, PathLine:
+		cmd.X, cmd.Y = left+scale*cmd.X, top+scale*cmd.Y
+	case PathQuad:
+		cmd.X1, cmd.Y1 = left+scale*cmd.X1, top+scale*cmd.Y1
+		cmd.X, cmd.Y = left+scale*cmd.X, top+scale*cmd.Y
+	case PathCube:
+		cmd.X1, cmd.Y1 = left+scale*cmd.X1, top+scale*cmd.Y1
+		cmd.X2, cmd.Y2 = left+scale*cmd.X2, top+scale*cmd.Y2
+		cmd.X, cmd.Y = left+scale*cmd.X, top+scale*cmd.Y
+	}
+	return cmd
 }

@@ -88,6 +88,8 @@ func (a diagramPainter) draw(index int, e diagramElement) {
 		a.drawText(e, a.fillColor("text", e.Style, "fg"))
 	case "polyline", "polygon":
 		a.drawPoints(e.Element)
+	case "path":
+		a.drawPath(e.Element)
 	case "rect", "ellipse":
 		a.drawShape(e.Element)
 	}
@@ -134,7 +136,55 @@ func (a diagramPainter) drawPoints(e scene.Element) {
 	}
 	path := a.pointsPath(e.Points, e.Kind == "polygon")
 	a.fillPath(path, fill)
-	a.strokePath(path, stroke, e.Style.Width, dash)
+	a.strokePath(path, stroke, e.Style.Width, dash, e.Style.RoundCap)
+}
+
+func (a diagramPainter) drawPath(e scene.Element) {
+	path := a.vectorPath(e.Path)
+	if path == nil {
+		return
+	}
+	fill := a.fillColor(e.Kind, e.Style, "none")
+	stroke := a.color(e.Style.Stroke, "line")
+	a.fillPath(path, fill)
+	a.strokePath(path, stroke, e.Style.Width, a.dashes(e.Style.Dash), e.Style.RoundCap)
+}
+
+func (v diagramViewport) vectorPath(cmds []scene.PathCmd) *mygo.Path {
+	if len(cmds) == 0 {
+		return nil
+	}
+	var path *mygo.Path
+	ensure := func() *mygo.Path {
+		if path == nil {
+			path = new(mygo.Path)
+		}
+		return path
+	}
+	for _, cmd := range cmds {
+		switch cmd.Op {
+		case scene.PathMove:
+			x, y := v.point(cmd.X, cmd.Y)
+			ensure().MoveTo(x, y)
+		case scene.PathLine:
+			x, y := v.point(cmd.X, cmd.Y)
+			ensure().LineTo(x, y)
+		case scene.PathQuad:
+			x1, y1 := v.point(cmd.X1, cmd.Y1)
+			x, y := v.point(cmd.X, cmd.Y)
+			ensure().QuadTo(x1, y1, x, y)
+		case scene.PathCube:
+			x1, y1 := v.point(cmd.X1, cmd.Y1)
+			x2, y2 := v.point(cmd.X2, cmd.Y2)
+			x, y := v.point(cmd.X, cmd.Y)
+			ensure().CubeTo(x1, y1, x2, y2, x, y)
+		case scene.PathClose:
+			if path != nil {
+				path.Close()
+			}
+		}
+	}
+	return path
 }
 
 func (v diagramViewport) pointsPath(points []scene.Point, closed bool) *mygo.Path {
@@ -154,15 +204,15 @@ func (v diagramViewport) pointsPath(points []scene.Point, closed bool) *mygo.Pat
 }
 
 func (a diagramPainter) drawShape(e scene.Element) {
-	path := a.shapePath(e)
+	path := a.shapePath(e, a.tokens)
 	if path == nil {
 		return
 	}
 	a.fillPath(path, a.fillColor(e.Kind, e.Style, "surface"))
-	a.strokePath(path, a.color(e.Style.Stroke, "border"), e.Style.Width, a.dashes(e.Style.Dash))
+	a.strokePath(path, a.color(e.Style.Stroke, "border"), e.Style.Width, a.dashes(e.Style.Dash), false)
 }
 
-func (v diagramViewport) shapePath(e scene.Element) *mygo.Path {
+func (v diagramViewport) shapePath(e scene.Element, tokens *token.Theme) *mygo.Path {
 	box := v.rect(e.X, e.Y, e.W, e.H)
 	if box.W == 0 || box.H == 0 {
 		return nil
@@ -171,7 +221,14 @@ func (v diagramViewport) shapePath(e scene.Element) *mygo.Path {
 	if e.Kind == "ellipse" {
 		ellipse(path, box.X, box.Y, box.W, box.H)
 	} else {
-		radius := positiveSize(min(e.R, e.W/2, e.H/2) * v.scale)
+		r := e.R
+		if e.ThemeRadius {
+			if tokens == nil {
+				tokens = token.Default()
+			}
+			r = float64(tokens.Diagram.Normalized().Radius)
+		}
+		radius := positiveSize(min(r, e.W/2, e.H/2) * v.scale)
 		roundedRect(path, box.X, box.Y, box.W, box.H, radius)
 	}
 	return path
@@ -184,9 +241,13 @@ func (a diagramPainter) fillPath(path *mygo.Path, color mygo.Color) {
 	}
 }
 
-func (a diagramPainter) strokePath(path *mygo.Path, color mygo.Color, width float64, dash []float32) {
+func (a diagramPainter) strokePath(path *mygo.Path, color mygo.Color, width float64, dash []float32, roundCap bool) {
 	if width := a.strokeWidth(width); color.A != 0 && width > 0 {
-		path.Cap(mygo.ButtCap).Join(mygo.MiterJoin).Dash(0, dash...)
+		capStyle, joinStyle := mygo.ButtCap, mygo.MiterJoin
+		if roundCap {
+			capStyle, joinStyle = mygo.RoundCap, mygo.RoundJoin
+		}
+		path.Cap(capStyle).Join(joinStyle).Dash(0, dash...)
 		a.p.StrokePath(path, width, color)
 	}
 }

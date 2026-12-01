@@ -2,6 +2,7 @@ package token_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -173,6 +174,101 @@ func TestRegistryNormalizesLightMode(t *testing.T) {
 			}
 			if got, ok := r.ByGroupMode(dark.Group, token.ModeDark); !ok || got != dark {
 				t.Error("dark mode was not indexed independently from light")
+			}
+		})
+	}
+}
+
+func TestDiagramStyleParseAndNormalize(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want token.EdgeStyle
+	}{
+		{"smooth", token.EdgeSmooth},
+		{"orthogonal", token.EdgeOrthogonal},
+		{"step", token.EdgeRoundedStep},
+		{"linear", token.EdgeLinear},
+		{"  ORTHOGONAL\t", token.EdgeOrthogonal},
+		{" Step\n", token.EdgeRoundedStep},
+	} {
+		if got, ok := token.ParseEdgeStyle(tc.in); !ok || got != tc.want {
+			t.Errorf("ParseEdgeStyle(%q) = (%q, %t), want (%q, true)", tc.in, got, ok, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "curved", "bezier", "rounded-step"} {
+		if got, ok := token.ParseEdgeStyle(bad); ok || got != "" {
+			t.Errorf("ParseEdgeStyle(%q) = (%q, %t), want (\"\", false)", bad, got, ok)
+		}
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want token.ClusterStyle
+	}{
+		{"tinted", token.ClusterTinted},
+		{"header", token.ClusterHeader},
+		{"  HEADER ", token.ClusterHeader},
+		{"\tTinted\n", token.ClusterTinted},
+	} {
+		if got, ok := token.ParseClusterStyle(tc.in); !ok || got != tc.want {
+			t.Errorf("ParseClusterStyle(%q) = (%q, %t), want (%q, true)", tc.in, got, ok, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "filled", "outlined"} {
+		if got, ok := token.ParseClusterStyle(bad); ok || got != "" {
+			t.Errorf("ParseClusterStyle(%q) = (%q, %t), want (\"\", false)", bad, got, ok)
+		}
+	}
+
+	negZero := float32(math.Copysign(0, -1))
+	for _, tc := range []struct {
+		name string
+		in   token.DiagramStyle
+		want token.DiagramStyle
+	}{
+		{
+			name: "zero",
+			in:   token.DiagramStyle{},
+			want: token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeSmooth, ClusterStyle: token.ClusterTinted},
+		},
+		{
+			name: "negative-radius-and-unknown-styles",
+			in:   token.DiagramStyle{Radius: -4, EdgeStyle: "bogus", ClusterStyle: "bogus"},
+			want: token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeSmooth, ClusterStyle: token.ClusterTinted},
+		},
+		{
+			name: "neg-zero-radius",
+			in:   token.DiagramStyle{Radius: negZero, EdgeStyle: " ORTHOGONAL ", ClusterStyle: " HEADER "},
+			want: token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeOrthogonal, ClusterStyle: token.ClusterHeader},
+		},
+		{
+			name: "nan-radius",
+			in:   token.DiagramStyle{Radius: float32(math.NaN()), EdgeStyle: token.EdgeRoundedStep, ClusterStyle: token.ClusterHeader},
+			want: token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeRoundedStep, ClusterStyle: token.ClusterHeader},
+		},
+		{
+			name: "inf-radius",
+			in:   token.DiagramStyle{Radius: float32(math.Inf(1)), EdgeStyle: token.EdgeLinear, ClusterStyle: token.ClusterTinted},
+			want: token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeLinear, ClusterStyle: token.ClusterTinted},
+		},
+		{
+			name: "neg-inf-radius",
+			in:   token.DiagramStyle{Radius: float32(math.Inf(-1)), EdgeStyle: token.EdgeSmooth, ClusterStyle: token.ClusterHeader},
+			want: token.DiagramStyle{Radius: 0, EdgeStyle: token.EdgeSmooth, ClusterStyle: token.ClusterHeader},
+		},
+		{
+			name: "valid-preserved",
+			in:   token.DiagramStyle{Radius: 6, EdgeStyle: token.EdgeRoundedStep, ClusterStyle: token.ClusterHeader},
+			want: token.DiagramStyle{Radius: 6, EdgeStyle: token.EdgeRoundedStep, ClusterStyle: token.ClusterHeader},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.in.Normalized()
+			if got != tc.want {
+				t.Errorf("Normalized() = %+v, want %+v", got, tc.want)
+			}
+			if got.Radius == 0 && math.Signbit(float64(got.Radius)) {
+				t.Errorf("Normalized() retained negative zero radius")
 			}
 		})
 	}

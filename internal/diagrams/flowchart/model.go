@@ -29,9 +29,9 @@ type vertexView struct {
 }
 
 type edgeView struct {
-	class, color, curve string
-	from, to            string
-	invisible           bool
+	class, color string
+	from, to     string
+	invisible    bool
 }
 
 func (p *parser) model() (model, error) {
@@ -287,9 +287,12 @@ func (m *model) addEdges(p *parser, tree groupTree) {
 		if curve == "" {
 			curve = defaultCurve
 		}
+		if curve != "" {
+			e.Curve = curve
+		}
 		view := edgeView{
 			class: withClasses("pele-edge flowchart-link", raw.classes), color: style.color,
-			curve: curve, from: e.From, to: e.To, invisible: raw.stroke == invisible,
+			from: e.From, to: e.To, invisible: raw.stroke == invisible,
 		}
 		m.edges[owner] = view
 		if strings.TrimSpace(e.Label) != "" {

@@ -14,8 +14,8 @@ import (
 
 const cssDocumentPrefix = "/* pele-token-document v1 "
 
-// CSSExporter projects color, metric and primitive tokens to --pele-* custom
-// properties. A single theme uses :root. Multiple themes use data-theme
+// CSSExporter projects color, diagram, metric and primitive tokens to --pele-*
+// custom properties. A single theme uses :root. Multiple themes use data-theme
 // selectors. The header preserves the source sets and unresolved aliases.
 type CSSExporter struct{}
 
@@ -158,6 +158,12 @@ func cssValue(entry TokenEntry) (string, error) {
 }
 
 func cssProperty(path string) string {
+	switch path {
+	case "diagram.edgeStyle":
+		return "--pele-edge-style"
+	case "diagram.clusterStyle":
+		return "--pele-cluster-style"
+	}
 	var name strings.Builder
 	name.WriteString("--pele-")
 	for _, r := range path {

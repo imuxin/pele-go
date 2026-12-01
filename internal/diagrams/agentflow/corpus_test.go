@@ -276,8 +276,13 @@ func drawAndCheck(t *testing.T, m *model) scene.Drawing {
 				t.Errorf("nonfinite point %v", p)
 			}
 		}
+		for _, cmd := range e.Path {
+			if !finite(cmd.X1) || !finite(cmd.Y1) || !finite(cmd.X2) || !finite(cmd.Y2) || !finite(cmd.X) || !finite(cmd.Y) {
+				t.Errorf("nonfinite path command %v", cmd)
+			}
+		}
 		if id := e.Style.ID; id != "" {
-			if e.Kind == "polyline" {
+			if e.Kind == "polyline" || e.Kind == "path" {
 				paths[id] = true
 			} else if e.Kind != "text" {
 				shapes[id] = true

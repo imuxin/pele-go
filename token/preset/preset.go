@@ -1,7 +1,11 @@
-// Package preset provides Pele's read-only light and dark appearances.
+// Package preset provides Pele's read-only built-in appearances.
 package preset
 
-import "github.com/imuxin/pele-go/token"
+import (
+	"strings"
+
+	"github.com/imuxin/pele-go/token"
+)
 
 var dark = token.Theme{
 	ID: "pele-dark", Name: "Pele Dark", Group: "pele", Mode: token.ModeDark,
@@ -21,6 +25,7 @@ var dark = token.Theme{
 	},
 	FocusRing: token.FocusRing{Color: token.OKLCHA(.78, .14, 240, .9), InvalidColor: token.MustHex("#ff9090"), Width: 2, Offset: 1},
 	Metrics:   token.Metrics{Radius: 4, Spacing: 4, FontSize: 14},
+	Diagram:   token.DiagramStyle{Radius: 4, EdgeStyle: token.EdgeSmooth, ClusterStyle: token.ClusterTinted},
 }
 
 // Light returns Pele's read-only light preset.
@@ -29,5 +34,35 @@ func Light() *token.Theme { return token.Default() }
 // Dark returns Pele's read-only dark preset.
 func Dark() *token.Theme { return &dark }
 
-// All returns the presets in light-to-dark order.
-func All() []*token.Theme { return []*token.Theme{Light(), Dark()} }
+// All returns all built-in read-only presets in group order (light before dark).
+// Each call returns a fresh slice.
+func All() []*token.Theme { return []*token.Theme{Light(), Dark(), AgyLight(), AgyDark()} }
+
+// ByID looks up a built-in read-only preset by its canonical ID
+// ("pele-light", "pele-dark", "agy-light", "agy-dark"). Surrounding whitespace
+// is trimmed and matching is case-insensitive.
+func ByID(id string) (*token.Theme, bool) {
+	key := strings.ToLower(strings.TrimSpace(id))
+	if key == "" {
+		return nil, false
+	}
+	for _, t := range All() {
+		if t.ID == key {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+// Registry returns a fresh token.Registry pre-populated with all built-in
+// presets from All. Callers may safely register additional themes without
+// sharing mutable state across calls.
+func Registry() *token.Registry {
+	r := new(token.Registry)
+	for _, t := range All() {
+		if err := r.Register(t); err != nil {
+			panic(err)
+		}
+	}
+	return r
+}

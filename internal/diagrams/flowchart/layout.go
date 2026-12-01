@@ -75,8 +75,13 @@ func (m model) paint(d *scene.Drawing, assets map[string]assetSpace, opts scene.
 				continue
 			}
 			if el.Style.ID != "" {
-				el, edge = positionEdge(el, placed["node\x00"+view.from], placed["node\x00"+view.to], view.curve)
+				from, to := placed["node\x00"+view.from], placed["node\x00"+view.to]
+				el, edge = positionEdge(el, from, to)
 				el.Style.Class = view.class
+				if n := len(d.Elements); n > 0 && d.Elements[n-1].Style.Class == "pele-edge-casing" &&
+					(edge.shiftStart != (scene.Point{}) || edge.shiftEnd != (scene.Point{})) {
+					d.Elements[n-1], _ = positionEdge(d.Elements[n-1], from, to)
+				}
 			} else {
 				el = edge.moveMarker(el)
 				el.Style.Class = "pele-marker"

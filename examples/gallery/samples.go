@@ -78,12 +78,28 @@ var samples = [...]sample{
   tf 02 cmd AddItem { sku: string }
   tf 03 evt ItemAdded { sku: string }
   tf 04 rmo CartSummary ->> 03`},
-	{"flowchart", "Flowchart", "Resolve a support request", `flowchart TB
-  request[Receive request] --> known{Known issue?}
-  known -->|Yes| guide[Share the fix]
-  known -->|No| reproduce[Reproduce the issue]
-  reproduce --> escalate[Send to engineering]
-  guide --> close[Close ticket]`},
+	{"flowchart", "Flowchart", "Layered render pipeline", `flowchart TB
+  subgraph input [Input Layer]
+    direction LR
+    source[Mermaid Source]
+    parser[Syntax Parser]
+    source --> parser
+  end
+  subgraph core [Render Pipeline]
+    direction LR
+    layout[Layout Solver]
+    tokens[Theme Tokens]
+    scene[Scene Graph]
+    layout --> scene
+    tokens --> scene
+  end
+  subgraph output [Output Backends]
+    direction TB
+    svg[SVG Exporter]
+    canvas[MyGo Canvas]
+  end
+  input -->|AST| core
+  core -->|Scene| output`},
 	{"gantt", "Gantt", "Museum exhibit launch", `gantt
   title Museum exhibit launch
   dateFormat YYYY-MM-DD

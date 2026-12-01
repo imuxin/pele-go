@@ -29,7 +29,7 @@ func (r *svgRenderer) elementStyle(kind string, s Style) {
 	switch kind {
 	case "text":
 		fill, stroke = "fg", "none"
-	case "polyline":
+	case "polyline", "path":
 		fill, stroke = "none", "line"
 	}
 	if r.err != nil {
@@ -45,6 +45,10 @@ func (r *svgRenderer) elementStyle(kind string, s Style) {
 	r.attr("stroke", r.paint(s.Stroke, stroke))
 	if s.Width > 0 && finite(s.Width) {
 		r.attr("stroke-width", number(s.Width))
+	}
+	if s.RoundCap && (kind == "path" || kind == "polyline" || kind == "polygon") {
+		r.attr("stroke-linecap", "round")
+		r.attr("stroke-linejoin", "round")
 	}
 	r.strokeDash(s.Dash)
 }

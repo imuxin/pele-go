@@ -132,6 +132,10 @@ func (r *svgRenderer) accessibleText(tag, id, text string) {
 func (r *svgRenderer) element(e Element) {
 	switch e.Kind {
 	case "rect", "ellipse", "polyline", "polygon", "text":
+	case "path":
+		if !hasPathCmds(e.Path) {
+			return
+		}
 	case "image":
 		e.Source = r.resources.Image(e.Source)
 		if e.Source == "" {
@@ -151,8 +155,8 @@ func (r *svgRenderer) element(e Element) {
 		if e.Kind == "image" {
 			r.attr("href", e.Source)
 			r.attr("preserveAspectRatio", imageAspectRatio(e.ImageFit))
-		} else if e.R > 0 && finite(e.R) {
-			r.attr("rx", number(e.R))
+		} else if radius := r.rectRadius(e); radius > 0 {
+			r.attr("rx", number(radius))
 		}
 	case "ellipse":
 		r.attr("cx", number(e.X))
@@ -161,6 +165,8 @@ func (r *svgRenderer) element(e Element) {
 		r.attr("ry", number(max(0, e.H)))
 	case "polyline", "polygon":
 		r.points(e.Points)
+	case "path":
+		r.pathData(e.Path)
 	case "text":
 		e.X, e.Y, e.Size = coordinate(e.X), coordinate(e.Y), positive(e.Size, defaultFontSize)
 		switch e.Anchor {
@@ -242,9 +248,85 @@ func (r *svgRenderer) points(points []Point) {
 		if i > 0 {
 			r.write(" ")
 		}
-		r.write(number(p.X))
-		r.write(",")
-		r.write(number(p.Y))
+		r.pathPoint(p.X, p.Y)
+	}
+	r.write(`"`)
+}
+
+func (r *svgRenderer) rectRadius(e Element) float64 {
+	if e.ThemeRadius {
+		w, h := max(0, coordinate(e.W)), max(0, coordinate(e.H))
+		return min(float64(r.theme.Diagram.Normalized().Radius), w/2, h/2)
+	}
+	if e.R > 0 && finite(e.R) {
+		return e.R
+	}
+	return 0
+}
+
+func hasPathCmds(cmds []PathCmd) bool {
+	for _, cmd := range cmds {
+		switch cmd.Op {
+		case PathMove, PathLine, PathQuad, PathCube:
+			return true
+		}
+	}
+	return false
+}
+
+func (r *svgRenderer) pathPoint(x, y float64) {
+	r.write(number(x))
+	r.write(",")
+	r.write(number(y))
+}
+
+func (r *svgRenderer) pathData(cmds []PathCmd) {
+	r.write(` d="`)
+	wrote := false
+	for _, cmd := range cmds {
+		if r.err != nil {
+			return
+		}
+		switch cmd.Op {
+		case PathMove:
+			if wrote {
+				r.write(" ")
+			}
+			r.write("M ")
+			r.pathPoint(cmd.X, cmd.Y)
+			wrote = true
+		case PathLine:
+			if wrote {
+				r.write(" ")
+			}
+			r.write("L ")
+			r.pathPoint(cmd.X, cmd.Y)
+			wrote = true
+		case PathQuad:
+			if wrote {
+				r.write(" ")
+			}
+			r.write("Q ")
+			r.pathPoint(cmd.X1, cmd.Y1)
+			r.write(" ")
+			r.pathPoint(cmd.X, cmd.Y)
+			wrote = true
+		case PathCube:
+			if wrote {
+				r.write(" ")
+			}
+			r.write("C ")
+			r.pathPoint(cmd.X1, cmd.Y1)
+			r.write(" ")
+			r.pathPoint(cmd.X2, cmd.Y2)
+			r.write(" ")
+			r.pathPoint(cmd.X, cmd.Y)
+			wrote = true
+		case PathClose:
+			if wrote {
+				r.write(" Z")
+			}
+		}
 	}
 	r.write(`"`)
 }

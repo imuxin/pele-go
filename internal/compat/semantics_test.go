@@ -68,7 +68,7 @@ func TestDiagramSemantics(t *testing.T) {
 			drawing := layoutExample(t, model, opts)
 			checkDrawing(t, drawing)
 			result := renderModel(t, model, opts)
-			content := checkSVG(t, result, drawing, kind)
+			content := checkSVG(t, result, drawing, kind, opts.Theme)
 			if content.shapes < sample.shapes || content.routes < sample.routes {
 				t.Errorf("example-%03d has %d shapes and %d lines, want at least %d shapes and %d lines", sample.example, content.shapes, content.routes, sample.shapes, sample.routes)
 			}

@@ -1,50 +1,53 @@
-# Pele Go 渲染引擎设计
+# Pele Go Rendering Engine Design
 
-移植基线为 Pele 1.13.0（`3a2f075`），对应 Mermaid 12.1.0。目标是在 Go 进程内从 Mermaid 源文本生成 SVG，并在 MyGo 的即时模式界面绘制同一张图。参考实现有 33 种图表和 522 个文档样例。
+[简体中文](architecture-zh.md)
 
-## 使用路径
+The port is based on Pele 1.13.0 (`3a2f075`), which targets Mermaid 12.1.0. Its goal is to generate SVG from Mermaid source within a Go process and draw the same diagram in MyGo's immediate-mode UI. The reference implementation has 33 diagram types and 522 documentation examples.
 
-模块路径采用 `github.com/imuxin/pele-go`，根包名为 `pele`。`pele.Render(source, ...pele.Options)` 返回 `Result` 和 `error`。`Result` 携带 `SVG`、`Type`、`MermaidType`、`Width`、`Height` 与 `Links`。`pele.Parse` 返回可并发重复使用的 `*pele.Diagram`，后续可调用 `Layout` 获取 `scene.Drawing`，或调用 `Render` 生成 SVG。`pele.DetectType` 和 `pele.Supports` 供宿主在解析前检测输入。
+## Usage paths
 
-`cmd/pele` 从参数指定的文件或标准输入读取源文本，向文件或标准输出写 SVG。`ui.Diagram(c, parsed, ...ui.DiagramProps)` 把已解析的图呈现在 MyGo 元素中。传入 `DiagramProps.Drawing` 时，组件直接使用调用方的布局，可以与 SVG 导出共享准确的图元坐标。示例画廊提供可编辑源文本、错误位置、图种选择和主题切换。
+The module path is `github.com/imuxin/pele-go`, and the root package is named `pele`. `pele.Render(source, ...pele.Options)` returns a `Result` and an `error`. `Result` contains `SVG`, `Type`, `MermaidType`, `Width`, `Height`, and `Links`. `pele.Parse` returns a `*pele.Diagram` that can be reused concurrently; call `Layout` on it to obtain a `scene.Drawing`, or `Render` to generate SVG. Hosts can use `pele.DetectType` and `pele.Supports` to inspect input before parsing.
 
-## 依赖与数据所有权
+`cmd/pele` reads source text from a file specified as an argument or from standard input, optionally selects a built-in theme with `-theme`, and writes SVG to a file or standard output. `ui.Diagram(c, parsed, ...ui.DiagramProps)` displays a parsed diagram in a MyGo element. When `DiagramProps.Drawing` is supplied, the component uses the caller's layout directly, allowing it to share exact element coordinates with SVG export. The example gallery provides editable source text, error locations, diagram type selection, and theme switching.
+
+## Dependencies and data ownership
 
 ```text
 cmd/pele ───► pele ───► internal/diagrams/<family> ───► internal/syntax
-                │                  │
-                │                  ├──► internal/graph ──► scene
-                │                  └────────────────────► scene
-                └──► scene ──► token
+  │             │                  │
+  │             │                  ├──► internal/graph ──► scene
+  │             │                  └────────────────────► scene
+  │             └──► scene ──► token
+  └──► token, token/preset
 examples/gallery ──► ui ──► pele, scene, theme, MyGo
                        theme ──► token, token/preset, MyGo
-                       token/preset ──► token ──► Go 标准库
+                       token/preset ──► token ──► Go standard library
 ```
 
-源文本限制、预处理、原始行号与分派由根包和 `internal/syntax` 管理。图种目录名沿用上游 `src/diagrams` 的短名。各图种静态接入，在自己的包里拥有模型、语法与几何。复合有向图的节点测量、分层、环路与边界交点收在 `internal/graph`。时序图、日历和坐标图有独立布局。每次布局从解析模型产生新的图元，调用者可同时以不同字体、宽度和主题绘制。
+The root package and `internal/syntax` manage source limits, preprocessing, original line numbers, and dispatch. Diagram directories retain the short names used by upstream's `src/diagrams`. Diagram types are registered statically, and each package owns its model, syntax, and geometry. Node measurement, layering, cycle handling, and boundary intersections for compound directed graphs are collected in `internal/graph`. Sequence diagrams, calendars, and coordinate charts have their own layouts. Each layout produces new elements from the parsed model, so callers can render concurrently with different fonts, widths, and themes.
 
-绘图契约保留具体几何、颜色语义和文本。SVG 后端负责 XML 转义、样式与链接校验、可访问名称和输出限制。MyGo 端消费相同的几何，颜色由所在子树的语义主题决定。库、CLI 和令牌层可在无窗口系统的环境下独立运行。
+The drawing contract preserves concrete geometry, semantic colors, and text. The SVG backend handles XML escaping, style and link validation, accessible names, and output limits. MyGo consumes the same geometry, with colors determined by the semantic theme of the enclosing subtree. The library, CLI, and token layer can run independently without a window system.
 
-## 切片之间的开发契约
+## Contracts between slices
 
-| 所属包 | 契约 |
+| Package | Contract |
 | --- | --- |
-| `internal/syntax` | `Line{Number int, Text string}` 保留缩进与原始行号。`Input{Type, MermaidType, Header, Title string; HeaderLine int; Lines []Line; Config map[string]any; MaxEdges int}` 中的 `Lines` 为头部之后的正文。`Prepare(source string, limit, maxEdges int, config map[string]any) (Input, error)` 与 `Detect(source string) (kind, mermaidType string)` 共用预处理。`At(line Line, column int, message string) error` 建立语法诊断。`Error{Code, Type, MermaidType, Message, Snippet string; Line, Column int}` 支持 `errors.As`。 |
-| `internal/diagrams/<type>` | 每个包导出 `Parse(in syntax.Input) (scene.Model, error)`。`scene.Model` 的唯一方法为 `Layout(scene.Options) (scene.Drawing, error)`。`flowchart.Parse` 同时处理 `swimlane`，沿用上游语法并保留泳道布局。 |
-| `scene` | `Options` 提供尺寸、时钟、文本测量和资源策略。`Drawing` 保存固有宽高、可访问标题及描述，并按绘制顺序保存图元。`WithResolvers` 建立本次布局的图标和公式缓存，`ExpandLabels` 将已成功求解的标签展开为普通图元。 |
-| `scene` 的绘制方法 | `Rect`、`Ellipse`、`Polyline`、`Polygon`、`Label` 和 `Image` 描述几何。矩形与图片采用左上角和宽高，椭圆采用圆心和半径，文本的 y 坐标为基线，锚点为 `start`、`middle`、`end`。图元可使用 `fg`、`surface`、`series-1` 等语义色以及经校验的显式颜色。 |
-| `internal/graph` | `Graph{Direction string; Nodes []Node; Edges []Edge; Groups []Group}` 实现 `scene.Model`。`Node{ID,Label,Shape,Group,Href string; Lines []string; Style scene.Style}`，`Edge{From,To,Label,Start,End string; Style scene.Style}`，`Group{ID,Label,Parent,Direction string}`。形状、连线端点和图形家族专用绘制按实际调用扩展。 |
-| `token` | `Theme` 拥有图形语义颜色和调色板。`token.Default()` 返回默认亮色主题，`(*Theme).CSS(role string) string` 按语义解析。窗口投影和预设集合各自位于 `theme`、`token/preset`。 |
+| `internal/syntax` | `Line{Number int, Text string}` preserves indentation and original line numbers. In `Input{Type, MermaidType, Header, Title string; HeaderLine int; Lines []Line; Config map[string]any; MaxEdges int}`, `Lines` contains the body after the header. `Prepare(source string, limit, maxEdges int, config map[string]any) (Input, error)` and `Detect(source string) (kind, mermaidType string)` share preprocessing. `At(line Line, column int, message string) error` creates a syntax diagnostic. `Error{Code, Type, MermaidType, Message, Snippet string; Line, Column int}` supports `errors.As`. |
+| `internal/diagrams/<type>` | Each package exports `Parse(in syntax.Input) (scene.Model, error)`. The sole method of `scene.Model` is `Layout(scene.Options) (scene.Drawing, error)`. `flowchart.Parse` also handles `swimlane`, retaining the upstream syntax and swimlane layout. |
+| `scene` | `Options` provides dimensions, a clock, text measurement, and resource policies. `Drawing` stores intrinsic width and height, an accessible title and description, and elements in drawing order. `WithResolvers` creates icon and math caches for the layout; `ExpandLabels` expands successfully resolved labels into ordinary elements. |
+| `scene` drawing methods | `Rect`, `Ellipse`, `Polyline`, `Polygon`, `Label`, and `Image` describe geometry. Rectangles and images use a top-left corner and dimensions; ellipses use a center and radii. Text uses a baseline y-coordinate and a `start`, `middle`, or `end` anchor. Elements can use semantic colors such as `fg`, `surface`, and `series-1`, as well as validated explicit colors. |
+| `internal/graph` | `Graph{Direction string; Nodes []Node; Edges []Edge; Groups []Group}` implements `scene.Model`. `Node{ID,Label,Shape,Group,Href string; Lines []string; Style scene.Style}`, `Edge{From,To,Label,Start,End string; Style scene.Style}`, and `Group{ID,Label,Parent,Direction string}` describe its contents. Shapes, edge endpoints, and diagram-family-specific drawing are extended as needed by callers. |
+| `token` | `Theme` owns diagram semantic colors and palettes. `token.Default()` returns the default light theme, and `(*Theme).CSS(role string) string` resolves a semantic role. Window projection and preset collections live in `theme` and `token/preset`, respectively. |
 
-## 宿主扩展
+## Host extensions
 
-图标和公式回调返回 `scene.Drawing` 和一个命中标志，使 SVG 与 MyGo 可以消费同一组矢量图元。回调返回的尺寸参与布局。公式只在上游开放数学标签的图种和文本位置求值。调用方提供的文本测量器、时钟和资源回调应与自己的并发调用方式兼容。
+Icon and math callbacks return a `scene.Drawing` and a hit flag, allowing SVG and MyGo to consume the same vector elements. The returned dimensions participate in layout. Math expressions are evaluated only for diagram types and text positions where upstream permits math labels. Caller-provided text measurers, clocks, and resource callbacks should be compatible with the caller's concurrency model.
 
-`scene.ResourcePolicy` 为链接和图像分别指定开关及允许的协议，在布局与写 SVG 时都生效。`LinkInfo.Internal` 表示 Mermaid 内部笔记引用，普通点击到文档片段仍属于普通链接。原生应用用 `DiagramProps.OnLink` 处理可导航的目标，用 `ResolveImage` 提供已经准备好的图片，链接与图片的外部 I/O 由宿主控制。
+`scene.ResourcePolicy` specifies separate switches and allowed URL schemes for links and images; it applies both during layout and when writing SVG. `LinkInfo.Internal` identifies a Mermaid internal note reference; an ordinary link to a document fragment is still a regular link. Native applications use `DiagramProps.OnLink` to handle navigable targets and `ResolveImage` to supply prepared images. The host controls external I/O for links and images.
 
-## 验收依据
+## Acceptance evidence
 
-1. 使用根包与 CLI 实际渲染，解析 SVG 树、检查有限尺寸及文案、确认确定性。来源固定的文档语料覆盖全部 33 个图种。每个图种另有贴近语法、布局和错误处理的断言。
-2. 无头渲染仅依赖 Go 标准库。`internal/archtest` 守护依赖方向与共享 UI 的主题无关性。`make ci` 只读地检查 gofmt、vet、构建和无缓存竞态测试。
-3. MyGo 通过 `NewTester` 驱动真实事件，检查局部主题、空态、错误恢复及渲染结果。画廊可导出 PNG 检查几何、文本和配色。
-4. 文档样例的解析、各图种的语义覆盖和上游完整兼容测试是不同的证据。交付记录列明实际执行的测试与尚待验证的行为。
+1. Render through the root package and CLI, parse the SVG tree, check finite dimensions and text, and confirm determinism. The documentation corpus is pinned to a specific source and covers all 33 diagram types. Each diagram type also has assertions focused on syntax, layout, and error handling.
+2. Headless rendering depends only on the Go standard library. `internal/archtest` guards dependency direction and theme independence in the shared UI. `make ci` checks gofmt, runs vet, builds, and runs uncached race tests without modifying the repository.
+3. MyGo's `NewTester` drives real events to check scoped themes, empty states, error recovery, and rendering results. The gallery can export PNGs for checking geometry, text, and colors.
+4. Parsing documentation examples, semantic coverage for each diagram type, and full upstream compatibility tests are distinct forms of evidence. Delivery records list the tests actually run and behavior that remains unverified.

@@ -4,6 +4,8 @@ package scene
 import (
 	"slices"
 	"time"
+
+	"github.com/imuxin/pele-go/token"
 )
 
 // Model is a parsed diagram that can be laid out repeatedly with different options.
@@ -17,7 +19,20 @@ type Options struct {
 	Now                         time.Time
 	Measurer                    func(string, float64) float64
 	Resources                   ResourcePolicy
+	Diagram                     token.DiagramStyle
 	resolvers                   *labelResolvers
+}
+
+// DefaultEdgeStyle returns the normalized theme default edge routing style
+// ("smooth", "orthogonal", "step", or "linear").
+func (o Options) DefaultEdgeStyle() string {
+	return string(o.Diagram.Normalized().EdgeStyle)
+}
+
+// HeaderClusters reports whether clusters use a top header bar instead of a
+// tinted full container.
+func (o Options) HeaderClusters() bool {
+	return o.Diagram.Normalized().ClusterStyle == token.ClusterHeader
 }
 
 // Drawing holds elements in paint order, from back to front.
@@ -32,6 +47,24 @@ type Drawing struct {
 // Point is a position in the drawing's coordinate space.
 type Point struct{ X, Y float64 }
 
+// PathOp identifies a drawing operation in a vector path.
+type PathOp uint8
+
+const (
+	PathMove PathOp = iota
+	PathLine
+	PathQuad
+	PathCube
+	PathClose
+)
+
+// PathCmd is one command in a vector path in drawing coordinates.
+type PathCmd struct {
+	Op             PathOp
+	X1, Y1, X2, Y2 float64
+	X, Y           float64
+}
+
 // Style holds the semantic colors, appearance, and identity of an element.
 type Style struct {
 	Fill, Stroke string
@@ -41,7 +74,9 @@ type Style struct {
 	FillTransparency float64
 	Width            float64
 	Dash             []float64
-	Class, ID, Href  string
+	// RoundCap draws strokes on paths, polylines, and polygons with round caps and joins.
+	RoundCap        bool
+	Class, ID, Href string
 	// Tooltip holds diagram text. Target is an SVG browsing context keyword.
 	Tooltip, Target string
 	// Internal marks a Mermaid note link. Fragment clicks use the zero value.
@@ -61,7 +96,7 @@ func (s Style) FillOpacity() float64 {
 	return 1 - max(0, min(1, s.FillTransparency))
 }
 
-// Element is a rect, ellipse, polyline, polygon, text, or image in a drawing.
+// Element is a rect, ellipse, polyline, polygon, path, text, or image in a drawing.
 // Rect and image coordinates give the top-left corner, ellipse coordinates the
 // center, and text coordinates the first baseline.
 type Element struct {
@@ -70,10 +105,32 @@ type Element struct {
 	Text, Anchor        string
 	Source, ImageFit    string
 	Points              []Point
+	Path                []PathCmd
 	Style               Style
+	// ThemeRadius uses the active theme's Diagram.Radius as a rect's corner radius.
+	ThemeRadius bool
 	// Literal marks a decoded, single line of text.
 	Literal bool
 	label   *labelLine
+}
+
+// Translate shifts the element's coordinates and control points by (dx, dy),
+// detaching its Points and Path slices before mutating them.
+func (e *Element) Translate(dx, dy float64) {
+	if e == nil {
+		return
+	}
+	e.X += dx
+	e.Y += dy
+	e.Points = slices.Clone(e.Points)
+	for i := range e.Points {
+		e.Points[i].X += dx
+		e.Points[i].Y += dy
+	}
+	e.Path = slices.Clone(e.Path)
+	for i, cmd := range e.Path {
+		e.Path[i] = transformPathCmd(cmd, dx, dy, 1)
+	}
 }
 
 // Rect appends a rectangle with top-left corner (x, y) and corner radius r.
@@ -94,6 +151,11 @@ func (d *Drawing) Polyline(points []Point, s Style) {
 // Polygon appends a closed path using a copy of points.
 func (d *Drawing) Polygon(points []Point, s Style) {
 	d.append(Element{Kind: "polygon", Points: points, Style: s})
+}
+
+// Path appends a vector path using a copy of cmds.
+func (d *Drawing) Path(cmds []PathCmd, s Style) {
+	d.append(Element{Kind: "path", Path: cmds, Style: s})
 }
 
 // Label appends text whose first baseline is y and whose anchor is start, middle, or end.
@@ -117,6 +179,7 @@ func (d *Drawing) Image(x, y, w, h float64, source, fit string, s Style) {
 
 func (d *Drawing) append(e Element) {
 	e.Points = slices.Clone(e.Points)
+	e.Path = slices.Clone(e.Path)
 	e.Style.Dash = slices.Clone(e.Style.Dash)
 	d.Elements = append(d.Elements, e)
 }

@@ -128,9 +128,14 @@ func (d *Diagram) Layout(options ...Options) (scene.Drawing, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	theme := opts.Theme
+	if theme == nil {
+		theme = token.Default()
+	}
 	layout := scene.Options{
 		FontSize: opts.FontSize, MaxWidth: opts.MaxWidth, Padding: opts.Padding,
 		Now: now, Measurer: opts.Measurer, Resources: opts.Resources,
+		Diagram: theme.Diagram.Normalized(),
 	}
 	math := opts.Math
 	if !supportsMathLabels(d.kind) {
@@ -198,6 +203,10 @@ func drawingLinks(drawing scene.Drawing, resources scene.ResourcePolicy) []LinkI
 		}
 		switch el.Kind {
 		case "rect", "ellipse", "polyline", "polygon", "text", "image":
+		case "path":
+			if !hasPathOp(el.Path) {
+				continue
+			}
 		default:
 			continue
 		}
@@ -216,4 +225,14 @@ func drawingLinks(drawing scene.Drawing, resources scene.ResourcePolicy) []LinkI
 		}
 	}
 	return links
+}
+
+func hasPathOp(cmds []scene.PathCmd) bool {
+	for _, cmd := range cmds {
+		switch cmd.Op {
+		case scene.PathMove, scene.PathLine, scene.PathQuad, scene.PathCube:
+			return true
+		}
+	}
+	return false
 }

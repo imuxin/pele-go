@@ -7,6 +7,12 @@ import (
 	"github.com/imuxin/pele-go/scene"
 )
 
+const (
+	shapePadX       = 18.0
+	shapePadY       = 12.0
+	shapeCornerKeep = 12.0
+)
+
 type shape string
 
 func shapeOf(name string) shape {
@@ -65,7 +71,7 @@ func shapeStyle(s scene.Style, id, fill, stroke string) scene.Style {
 		s.Stroke = stroke
 	}
 	if !positive(s.Width) {
-		s.Width = 1.4
+		s.Width = 1.0
 	}
 	return s
 }
@@ -73,7 +79,7 @@ func shapeStyle(s scene.Style, id, fill, stroke string) scene.Style {
 func (l *layout) measureNode(n Node) vertex {
 	size := l.opts.FontSize
 	v := vertex{shape: shapeOf(n.Shape), title: l.text(n.Label, size, 200), note: n.Note}
-	w, h := v.title.w, v.title.h+16
+	w, h := v.title.w, v.title.h
 	addCompartment := func(lines []string) {
 		block := l.label(strings.Join(lines, "\n"), size, 200, n.LiteralCompartments)
 		v.compartments = append(v.compartments, block)
@@ -86,7 +92,12 @@ func (l *layout) measureNode(n Node) vertex {
 	for _, lines := range n.Compartments {
 		addCompartment(lines)
 	}
-	v.contentW, v.contentH = max(44, w+28), max(34, h)
+	v.contentW = max(48, w+2*shapePadX)
+	if len(v.compartments) > 0 {
+		v.contentH = max(38, h+16)
+	} else {
+		v.contentH = max(38, h+2*shapePadY)
+	}
 	blank := v.title.h == 0 && len(v.compartments) == 0
 	v.w, v.h = v.shape.size(v.contentW, v.contentH, blank)
 	fill, stroke := "surface", "border"
@@ -110,7 +121,7 @@ func (l *layout) measureNode(n Node) vertex {
 func (s shape) size(w, h float64, blank bool) (float64, float64) {
 	switch s {
 	case "stadium":
-		return w + h*.65, h
+		return w + h*.5, h
 	case "circle", "doublecircle", "point", "final":
 		d := math.Hypot(w, h)
 		switch s {
@@ -135,7 +146,7 @@ func (s shape) size(w, h float64, blank bool) (float64, float64) {
 	case "hexagon", "parallelogram", "inv-parallelogram", "trapezoid", "inv-trapezoid", "asymmetric":
 		return w + 2*s.slant(h), h
 	case "subroutine", "note":
-		return w + 20, h
+		return w + 16, h
 	case "fork":
 		if blank {
 			return 58, 10
@@ -151,7 +162,7 @@ func (s shape) slant(height float64) float64 {
 func (s shape) radius(b frame) float64 {
 	switch s {
 	case "rounded":
-		return min(9, b.w/2, b.h/2)
+		return min(12, b.w/2, b.h/2)
 	case "stadium":
 		return min(b.w, b.h) / 2
 	default:
@@ -159,8 +170,53 @@ func (s shape) radius(b frame) float64 {
 	}
 }
 
+func (s shape) usesThemeRadius() bool {
+	return s == "rect" || s == "subroutine"
+}
+
 func (s shape) elliptical() bool {
 	return s == "ellipse" || s == "circle" || s == "doublecircle" || s == "point" || s == "final"
+}
+
+// span returns how much of the side perpendicular to the flow edges may spread
+// along, leaving corner margins so arrows stay cleanly on straight segments.
+func (s shape) span(w, h float64, sideways bool) float64 {
+	side := w
+	if sideways {
+		side = h
+	}
+	switch s {
+	case "rect", "rounded", "subroutine", "note", "text", "fork":
+		return max(0, side-2*shapeCornerKeep)
+	case "stadium":
+		if sideways {
+			return max(0, h*0.6)
+		}
+		return max(0, w-h)
+	case "cylinder":
+		if sideways {
+			return max(0, h-2*shapeCornerKeep-12)
+		}
+		return max(0, w*0.6)
+	case "circle", "doublecircle", "ellipse":
+		return max(0, side*0.6)
+	case "point", "final":
+		if side <= 22 {
+			return 0
+		}
+		return max(0, side*0.6)
+	case "diamond":
+		// Keep single edges at the tip (spread skips sides with < 2 edges),
+		// while giving parallel multi-edges room to separate along the faces.
+		return max(0, side*0.45)
+	case "hexagon", "parallelogram", "inv-parallelogram", "trapezoid", "inv-trapezoid", "asymmetric":
+		if sideways {
+			return 0
+		}
+		return max(0, w-2*s.slant(h)-2*shapeCornerKeep)
+	default:
+		return max(0, side-2*shapeCornerKeep)
+	}
 }
 
 func (s shape) polygon(b frame) []scene.Point {
@@ -208,26 +264,52 @@ func cylinderArc(b frame, y float64, lower bool) []scene.Point {
 	return points
 }
 
-// clip moves an orthogonal port from its bounding box onto the visible outline.
-func (v vertex) clip(p, outside scene.Point) scene.Point {
-	horizontal := p.Y == outside.Y
-	fixed, along, outward := p.X, p.Y, outside.Y
-	if horizontal {
-		fixed, along, outward = p.Y, p.X, outside.X
+// endSide returns the side of b that p lies on: 0 top, 1 right, 2 bottom,
+// 3 left, or -1 if p is not on the box boundary.
+func endSide(p scene.Point, b frame) int {
+	c := b.center()
+	dx, dy := p.X-c.X, p.Y-c.Y
+	if math.Abs(math.Abs(dy)-b.h/2) < 0.5 && math.Abs(dx) <= b.w/2+0.5 {
+		if dy < 0 {
+			return 0
+		}
+		return 2
+	}
+	if math.Abs(math.Abs(dx)-b.w/2) < 0.5 && math.Abs(dy) <= b.h/2+0.5 {
+		if dx < 0 {
+			return 3
+		}
+		return 1
+	}
+	return -1
+}
+
+// clipSide moves a port lying on the given side (0 top, 1 right, 2 bottom, 3 left)
+// of a node's layout box onto the visible shape outline.
+func (v vertex) clipSide(p scene.Point, side int) scene.Point {
+	if side < 0 {
+		return p
+	}
+	horizontal := side == 1 || side == 3
+	sign := 1.0
+	if side == 0 || side == 3 {
+		sign = -1.0
 	}
 	c := v.center()
+	fixed, along := p.X, p.Y
 	center, radius, span := c.Y, v.h/2, v.w/2
 	if horizontal {
+		fixed, along = p.Y, p.X
 		center, radius, span = c.X, v.w/2, v.h/2
 	}
-	sign := math.Copysign(1, outward-center)
 	switch {
 	case v.shape.elliptical():
 		delta := math.Abs(fixed - c.X)
 		if horizontal {
 			delta = math.Abs(fixed - c.Y)
 		}
-		along = center + sign*radius*math.Sqrt(max(0, 1-(delta/span)*(delta/span)))
+		ratio := min(1, delta/max(1e-9, span))
+		along = center + sign*radius*math.Sqrt(max(0, 1-ratio*ratio))
 	default:
 		if polygon := v.shape.polygon(v.frame); len(polygon) > 0 {
 			along = polygonPort(polygon, fixed, horizontal, sign, along)
@@ -238,6 +320,8 @@ func (v vertex) clip(p, outside scene.Point) scene.Point {
 			}
 			delta := max(0, math.Abs(fixed-crossCenter)-(span-r))
 			along = center + sign*(radius-r+math.Sqrt(max(0, r*r-delta*delta)))
+		} else {
+			along = center + sign*radius
 		}
 	}
 	if horizontal {
@@ -248,6 +332,20 @@ func (v vertex) clip(p, outside scene.Point) scene.Point {
 	return p
 }
 
+// clip moves an orthogonal port from its bounding box onto the visible outline.
+func (v vertex) clip(p, outside scene.Point) scene.Point {
+	if p.Y == outside.Y {
+		if outside.X < p.X {
+			return v.clipSide(p, 3)
+		}
+		return v.clipSide(p, 1)
+	}
+	if outside.Y < p.Y {
+		return v.clipSide(p, 0)
+	}
+	return v.clipSide(p, 2)
+}
+
 func polygonPort(points []scene.Point, fixed float64, horizontal bool, sign, fallback float64) float64 {
 	best := math.Inf(-1)
 	a := points[len(points)-1]
@@ -256,11 +354,12 @@ func polygonPort(points []scene.Point, fixed float64, horizontal bool, sign, fal
 		if horizontal {
 			x1, x2, y1, y2 = y1, y2, x1, x2
 		}
-		if fixed >= min(x1, x2) && fixed <= max(x1, x2) {
-			if x1 == x2 {
+		if fixed >= min(x1, x2)-1e-9 && fixed <= max(x1, x2)+1e-9 {
+			if math.Abs(x1-x2) < 1e-9 {
 				best = max(best, y1*sign, y2*sign)
 			} else {
-				best = max(best, sign*(y1+(y2-y1)*(fixed-x1)/(x2-x1)))
+				t := min(1, max(0, (fixed-x1)/(x2-x1)))
+				best = max(best, sign*(y1+(y2-y1)*t))
 			}
 		}
 		a = b
@@ -269,6 +368,11 @@ func polygonPort(points []scene.Point, fixed float64, horizontal bool, sign, fal
 		return fallback
 	}
 	return best * sign
+}
+
+func drawThemeRect(d *scene.Drawing, x, y, w, h float64, s scene.Style) {
+	d.Rect(x, y, w, h, 0, s)
+	d.Elements[len(d.Elements)-1].ThemeRadius = true
 }
 
 func (v vertex) draw(d *scene.Drawing) {
@@ -280,6 +384,8 @@ func (v vertex) draw(d *scene.Drawing) {
 	default:
 		if points := v.shape.polygon(v.frame); len(points) > 0 {
 			d.Polygon(points, v.style)
+		} else if v.shape.usesThemeRadius() {
+			drawThemeRect(d, v.x, v.y, v.w, v.h, v.style)
 		} else {
 			d.Rect(v.x, v.y, v.w, v.h, v.shape.radius(v.frame), v.style)
 		}
@@ -320,7 +426,7 @@ func (v vertex) draw(d *scene.Drawing) {
 		left := v.clip(scene.Point{X: v.x, Y: y}, scene.Point{X: v.x - 1, Y: y})
 		right := v.clip(scene.Point{X: v.x + v.w, Y: y}, scene.Point{X: v.x + v.w + 1, Y: y})
 		d.Polyline([]scene.Point{left, right}, line)
-		section.draw(d, c.X-v.contentW/2+14, y+6, "start", textStyle)
+		section.draw(d, c.X-v.contentW/2+shapePadX, y+6, "start", textStyle)
 		y += section.h + 12
 	}
 }

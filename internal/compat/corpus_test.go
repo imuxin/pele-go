@@ -181,7 +181,7 @@ func inspectExample(t *testing.T, source string, kind diagramType) {
 		}
 		drawing := layoutExample(t, model, opts)
 		checkDrawing(t, drawing)
-		content := checkSVG(t, fromModel, drawing, kind)
+		content := checkSVG(t, fromModel, drawing, kind, opts.Theme)
 		visible := content.shapes + content.routes + len(content.labels) + len(content.images)
 		if source == ganttOptionsOnly {
 			if visible != 0 {

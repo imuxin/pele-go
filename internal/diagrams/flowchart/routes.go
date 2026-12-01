@@ -2,6 +2,7 @@ package flowchart
 
 import (
 	"math"
+	"slices"
 
 	"github.com/imuxin/pele-go/scene"
 )
@@ -107,49 +108,14 @@ func (p edgePlacement) moveMarker(e scene.Element) scene.Element {
 func distance(a, b scene.Point) float64 { return math.Hypot(a.X-b.X, a.Y-b.Y) }
 
 func moveElement(e scene.Element, offset scene.Point) scene.Element {
-	e.X += offset.X
-	e.Y += offset.Y
-	for i := range e.Points {
-		e.Points[i].X += offset.X
-		e.Points[i].Y += offset.Y
-	}
+	e.Translate(offset.X, offset.Y)
 	return e
 }
 
-func mix(a, b scene.Point, t float64) scene.Point {
-	return scene.Point{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t}
-}
-
-func curvePath(points []scene.Point, curve string) []scene.Point {
-	switch curve {
-	case "basis", "cardinal", "catmullRom", "monotoneX", "monotoneY", "natural", "bumpX", "bumpY":
-	default:
-		return points
+func positionEdge(e scene.Element, from, to placedVertex) (scene.Element, edgePlacement) {
+	if e.Kind == "path" {
+		return positionPathEdge(e, from, to)
 	}
-	if len(points) < 3 {
-		return points
-	}
-	out := make([]scene.Point, 0, len(points)*3)
-	out = append(out, points[0])
-	for i := 1; i < len(points)-1; i++ {
-		p, c, n := points[i-1], points[i], points[i+1]
-		d1, d2 := distance(p, c), distance(c, n)
-		if min(d1, d2) == 0 || (p.X == c.X) == (c.X == n.X) {
-			out = append(out, c)
-			continue
-		}
-		radius := min(12, .4*d1, .4*d2)
-		before, after := mix(c, p, radius/d1), mix(c, n, radius/d2)
-		out = append(out, before)
-		for segment := 1; segment <= 6; segment++ {
-			t := float64(segment) / 6
-			out = append(out, mix(mix(before, c, t), mix(c, after, t), t))
-		}
-	}
-	return append(out, points[len(points)-1])
-}
-
-func positionEdge(e scene.Element, from, to placedVertex, curve string) (scene.Element, edgePlacement) {
 	if len(e.Points) < 2 {
 		return e, edgePlacement{}
 	}
@@ -157,10 +123,71 @@ func positionEdge(e scene.Element, from, to placedVertex, curve string) (scene.E
 	p := edgePlacement{start: e.Points[0], end: e.Points[last]}
 	p.shiftStart = outlineShift(p.start, e.Points[1], from)
 	p.shiftEnd = outlineShift(p.end, e.Points[last-1], to)
+	if p.shiftStart == (scene.Point{}) && p.shiftEnd == (scene.Point{}) {
+		return e, p
+	}
+	e.Points = slices.Clone(e.Points)
 	e.Points[0].X += p.shiftStart.X
 	e.Points[0].Y += p.shiftStart.Y
 	e.Points[last].X += p.shiftEnd.X
 	e.Points[last].Y += p.shiftEnd.Y
-	e.Points = curvePath(e.Points, curve)
 	return e, p
+}
+
+func positionPathEdge(e scene.Element, from, to placedVertex) (scene.Element, edgePlacement) {
+	if len(e.Path) < 2 || e.Path[0].Op != scene.PathMove {
+		return e, edgePlacement{}
+	}
+	last := len(e.Path) - 1
+	if e.Path[last].Op == scene.PathClose {
+		return e, edgePlacement{}
+	}
+	start := scene.Point{X: e.Path[0].X, Y: e.Path[0].Y}
+	next := pathStartControl(e.Path[1], start)
+	end := scene.Point{X: e.Path[last].X, Y: e.Path[last].Y}
+	prev := pathEndControl(e.Path[last], scene.Point{X: e.Path[last-1].X, Y: e.Path[last-1].Y}, end)
+
+	p := edgePlacement{start: start, end: end}
+	p.shiftStart = outlineShift(start, next, from)
+	p.shiftEnd = outlineShift(end, prev, to)
+	if p.shiftStart == (scene.Point{}) && p.shiftEnd == (scene.Point{}) {
+		return e, p
+	}
+	e.Path = slices.Clone(e.Path)
+	e.Path[0].X += p.shiftStart.X
+	e.Path[0].Y += p.shiftStart.Y
+	if e.Path[1].Op == scene.PathCube {
+		e.Path[1].X1 += p.shiftStart.X
+		e.Path[1].Y1 += p.shiftStart.Y
+	}
+	e.Path[last].X += p.shiftEnd.X
+	e.Path[last].Y += p.shiftEnd.Y
+	if e.Path[last].Op == scene.PathCube {
+		e.Path[last].X2 += p.shiftEnd.X
+		e.Path[last].Y2 += p.shiftEnd.Y
+	}
+	return e, p
+}
+
+func pathStartControl(cmd scene.PathCmd, start scene.Point) scene.Point {
+	if cmd.Op == scene.PathQuad || cmd.Op == scene.PathCube {
+		if cp := (scene.Point{X: cmd.X1, Y: cmd.Y1}); cp != start {
+			return cp
+		}
+	}
+	return scene.Point{X: cmd.X, Y: cmd.Y}
+}
+
+func pathEndControl(cmd scene.PathCmd, prevPt, end scene.Point) scene.Point {
+	switch cmd.Op {
+	case scene.PathCube:
+		if cp := (scene.Point{X: cmd.X2, Y: cmd.Y2}); cp != end {
+			return cp
+		}
+	case scene.PathQuad:
+		if cp := (scene.Point{X: cmd.X1, Y: cmd.Y1}); cp != end {
+			return cp
+		}
+	}
+	return prevPt
 }

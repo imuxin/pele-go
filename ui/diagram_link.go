@@ -122,7 +122,7 @@ func (e diagramElement) linkArea(image mygo.ImageSource, tokens *token.Theme) li
 	units := diagramViewport{scale: 1}
 	switch e.Kind {
 	case "rect", "ellipse":
-		if path := units.shapePath(e.Element); path != nil {
+		if path := units.shapePath(e.Element, tokens); path != nil {
 			return linkArea{bounds: path.Bounds(), contains: path.Contains}
 		}
 	case "image":
@@ -132,6 +132,8 @@ func (e diagramElement) linkArea(image mygo.ImageSource, tokens *token.Theme) li
 		return e.labelArea(units)
 	case "polyline", "polygon":
 		return e.pointArea(units, tokens)
+	case "path":
+		return e.pathArea(units, tokens)
 	}
 	return linkArea{}
 }
@@ -197,6 +199,42 @@ func (e diagramElement) pointArea(units diagramViewport, tokens *token.Theme) li
 	}}
 }
 
+func (e diagramElement) pathArea(units diagramViewport, tokens *token.Theme) linkArea {
+	path := units.vectorPath(e.Path)
+	if path == nil {
+		return linkArea{}
+	}
+	bounds := path.Bounds()
+	fill := diagramColor(tokens, e.Style.Fill, "none").A != 0
+	var half float32
+	if diagramColor(tokens, e.Style.Stroke, "line").A != 0 {
+		half = units.strokeWidth(e.Style.Width) / 2
+		bounds.X, bounds.Y = bounds.X-half, bounds.Y-half
+		bounds.W, bounds.H = bounds.W+2*half, bounds.H+2*half
+	}
+	if !fill && half == 0 {
+		return linkArea{}
+	}
+	if half == 0 {
+		return linkArea{bounds: bounds, contains: path.Contains}
+	}
+	strokes := newPathLinkStrokes(units, e.Element, half)
+	if !fill && len(strokes) == 0 {
+		return linkArea{}
+	}
+	return linkArea{bounds: bounds, contains: func(x, y float32) bool {
+		if fill && path.Contains(x, y) {
+			return true
+		}
+		for _, stroke := range strokes {
+			if stroke.contains(x, y) {
+				return true
+			}
+		}
+		return false
+	}}
+}
+
 type linkStroke struct {
 	points []mygo.Point
 	dash   []float32
@@ -204,22 +242,124 @@ type linkStroke struct {
 	half   float64
 }
 
-func newLinkStroke(units diagramViewport, e scene.Element, closed bool, half float32) linkStroke {
-	s := linkStroke{points: make([]mygo.Point, 0, len(e.Points)+1), dash: units.dashes(e.Style.Dash), half: float64(half)}
-	for _, point := range e.Points {
-		x, y := units.point(point.X, point.Y)
-		s.points = append(s.points, mygo.Point{X: x, Y: y})
-	}
-	if closed {
-		s.points = append(s.points, s.points[0])
-	}
-	for _, dash := range s.dash {
-		s.period += float64(dash)
+func makeLinkStroke(points []mygo.Point, dash []float32, half float32) linkStroke {
+	s := linkStroke{points: points, dash: dash, half: float64(half)}
+	for _, length := range s.dash {
+		s.period += float64(length)
 	}
 	if len(s.dash)%2 != 0 {
 		s.period *= 2
 	}
 	return s
+}
+
+func newLinkStroke(units diagramViewport, e scene.Element, closed bool, half float32) linkStroke {
+	points := make([]mygo.Point, 0, len(e.Points)+1)
+	for _, point := range e.Points {
+		x, y := units.point(point.X, point.Y)
+		points = append(points, mygo.Point{X: x, Y: y})
+	}
+	if closed {
+		points = append(points, points[0])
+	}
+	return makeLinkStroke(points, units.dashes(e.Style.Dash), half)
+}
+
+func newPathLinkStrokes(units diagramViewport, e scene.Element, half float32) []linkStroke {
+	dash := units.dashes(e.Style.Dash)
+	var strokes []linkStroke
+	var points []mygo.Point
+	var cur, start mygo.Point
+	var hasCur bool
+	flush := func() {
+		if len(points) >= 2 {
+			strokes = append(strokes, makeLinkStroke(points, dash, half))
+		}
+		points = nil
+	}
+	pt := func(x, y float64) mygo.Point {
+		px, py := units.point(x, y)
+		return mygo.Point{X: px, Y: py}
+	}
+	ensureCur := func() {
+		if !hasCur {
+			cur = pt(0, 0)
+			start, hasCur = cur, true
+			points = []mygo.Point{cur}
+		} else if len(points) == 0 {
+			points = []mygo.Point{cur}
+		}
+	}
+	for _, cmd := range e.Path {
+		switch cmd.Op {
+		case scene.PathMove:
+			flush()
+			cur = pt(cmd.X, cmd.Y)
+			start, hasCur = cur, true
+			points = []mygo.Point{cur}
+		case scene.PathLine:
+			ensureCur()
+			cur = pt(cmd.X, cmd.Y)
+			points = append(points, cur)
+		case scene.PathQuad:
+			ensureCur()
+			c1, end := pt(cmd.X1, cmd.Y1), pt(cmd.X, cmd.Y)
+			points = flattenQuad(points, cur, c1, end, 0)
+			cur = end
+		case scene.PathCube:
+			ensureCur()
+			c1, c2, end := pt(cmd.X1, cmd.Y1), pt(cmd.X2, cmd.Y2), pt(cmd.X, cmd.Y)
+			points = flattenCube(points, cur, c1, c2, end, 0)
+			cur = end
+		case scene.PathClose:
+			if hasCur {
+				if cur != start {
+					ensureCur()
+					points = append(points, start)
+					cur = start
+				}
+				flush()
+			}
+		}
+	}
+	flush()
+	return strokes
+}
+
+const (
+	curveFlatnessTol = 0.25
+	curveMaxDepth    = 6
+)
+
+func midpoint(a, b mygo.Point) mygo.Point {
+	return mygo.Point{X: (a.X + b.X) * 0.5, Y: (a.Y + b.Y) * 0.5}
+}
+
+func flattenQuad(dst []mygo.Point, p0, p1, p2 mygo.Point, depth int) []mygo.Point {
+	dx := float64(p0.X) - 2*float64(p1.X) + float64(p2.X)
+	dy := float64(p0.Y) - 2*float64(p1.Y) + float64(p2.Y)
+	if depth >= curveMaxDepth || dx*dx+dy*dy <= 16*curveFlatnessTol*curveFlatnessTol {
+		return append(dst, p2)
+	}
+	q0, q1 := midpoint(p0, p1), midpoint(p1, p2)
+	m := midpoint(q0, q1)
+	dst = flattenQuad(dst, p0, q0, m, depth+1)
+	return flattenQuad(dst, m, q1, p2, depth+1)
+}
+
+func flattenCube(dst []mygo.Point, p0, p1, p2, p3 mygo.Point, depth int) []mygo.Point {
+	ux := 3*float64(p1.X) - 2*float64(p0.X) - float64(p3.X)
+	uy := 3*float64(p1.Y) - 2*float64(p0.Y) - float64(p3.Y)
+	vx := 3*float64(p2.X) - 2*float64(p3.X) - float64(p0.X)
+	vy := 3*float64(p2.Y) - 2*float64(p3.Y) - float64(p0.Y)
+	if depth >= curveMaxDepth || max(ux*ux+uy*uy, vx*vx+vy*vy) <= 16*curveFlatnessTol*curveFlatnessTol {
+		return append(dst, p3)
+	}
+	a, b, c := midpoint(p0, p1), midpoint(p1, p2), midpoint(p2, p3)
+	d, e := midpoint(a, b), midpoint(b, c)
+	m := midpoint(d, e)
+	dst = flattenCube(dst, p0, a, d, m, depth+1)
+	return flattenCube(dst, m, e, c, p3, depth+1)
 }
 
 func (s linkStroke) contains(x, y float32) bool {
