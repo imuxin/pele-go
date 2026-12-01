@@ -1,0 +1,126 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	mygo "github.com/egoist/mygo/ui"
+	"github.com/imuxin/pele-go"
+	"github.com/imuxin/pele-go/theme"
+	"github.com/imuxin/pele-go/token/preset"
+	"github.com/imuxin/pele-go/ui"
+)
+
+func exportGallery(dir string) error {
+	if err := checkSnapshotText(); err != nil {
+		return err
+	}
+
+	written := 0
+	var problems []error
+	for _, appearance := range []string{"light", "dark"} {
+		out := filepath.Join(dir, appearance)
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			return err
+		}
+		tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
+		if appearance == "dark" {
+			if err := tt.Click("Dark mode"); err != nil {
+				return err
+			}
+			if mode, ok := tt.AccessByRole(mygo.RoleSwitch, "Dark mode"); !ok || !mode.Checked {
+				return errors.New("dark mode did not activate")
+			}
+		}
+		for _, s := range samples {
+			if err := captureSample(tt, out, s); err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			written++
+		}
+	}
+	log.Printf("Wrote %d gallery PNGs to %s", written, dir)
+	return errors.Join(problems...)
+}
+
+// Info draws only its version text. An accessibility node or a nonempty
+// layout can still exist when MyGo's text backend cannot paint any glyphs.
+func checkSnapshotText() error {
+	info, err := pele.Parse("info")
+	if err != nil {
+		return fmt.Errorf("parse Info for snapshot preflight: %w", err)
+	}
+	tt := mygo.NewTester(func(c *mygo.Context) {
+		theme.Apply(c, preset.Light())
+		ui.Diagram(c, info)
+	}, 240, 80)
+	return requireTextPixels(tt.Image())
+}
+
+func requireTextPixels(img *image.RGBA) error {
+	bounds := img.Bounds()
+	background := img.RGBAAt(bounds.Max.X-1, bounds.Max.Y-1)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if img.RGBAAt(x, y) != background {
+				return nil
+			}
+		}
+	}
+
+	const message = "Gallery snapshot preflight found no text pixels in the Info preview."
+	if runtime.GOOS == "linux" {
+		return errors.New(message + " Install the Pango and Cairo runtimes and system fonts, then retry. On Ubuntu or Debian, run `sudo apt-get update && sudo apt-get install -y libpango-1.0-0 libpangocairo-1.0-0 fonts-noto-cjk`.")
+	}
+	return errors.New(message + " Check that system fonts are installed and available to MyGo, then retry.")
+}
+
+func captureSample(tt *mygo.Tester, dir string, s sample) error {
+	if err := jumpToSample(tt, s); err != nil {
+		return err
+	}
+	if drawing, ok := tt.AccessByRole(mygo.RoleImage, ""); !ok || drawing.Bounds.W == 0 || drawing.Bounds.H == 0 {
+		if alert, found := tt.AccessByRole(mygo.RoleAlert, ""); found {
+			return fmt.Errorf("preview %s: %s. %s", s.kind, alert.Name, alert.Description)
+		}
+		return fmt.Errorf("preview %s has no visible drawing", s.kind)
+	}
+	tt.Move(-1, -1)
+	path := filepath.Join(dir, s.kind+".png")
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(png.Encode(file, tt.Image()), file.Close()); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// jumpToSample navigates the live gallery, including the same keyboard focus
+// and input handling as a desktop session.
+func jumpToSample(tt *mygo.Tester, s sample) error {
+	if _, ok := tt.AccessByRole(mygo.RoleHeading, s.name); ok {
+		return nil
+	}
+	tt.Key(mygo.Cmd, mygo.KeyK)
+	if _, ok := tt.AccessByRole(mygo.RoleDialog, "Jump to sample"); !ok {
+		return fmt.Errorf("quick jump did not open for %s", s.kind)
+	}
+	tt.Type(s.kind)
+	tt.Key(0, mygo.KeyEnter)
+	if _, ok := tt.AccessByRole(mygo.RoleDialog, "Jump to sample"); ok {
+		return fmt.Errorf("quick jump did not close for %s", s.kind)
+	}
+	if _, ok := tt.AccessByRole(mygo.RoleHeading, s.name); !ok {
+		return fmt.Errorf("quick jump did not select %s", s.kind)
+	}
+	return nil
+}
