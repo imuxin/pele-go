@@ -2,9 +2,70 @@ package scene
 
 import (
 	"math"
+	"strings"
 
 	"github.com/imuxin/pele-go/token"
 )
+
+// FillPaint returns the fill paint of an element of kind: Style.Fill, or for
+// text without a fill, the readable ink against Style.InkAgainst. The result is
+// a theme role, a CSS color, or empty; renderers resolve it with fallback.
+func (s Style) FillPaint(kind string, theme *token.Theme, fallback string) string {
+	if kind != "text" || strings.TrimSpace(s.Fill) != "" {
+		return s.Fill
+	}
+	against := strings.TrimSpace(s.InkAgainst)
+	if against == "" {
+		return s.Fill
+	}
+	resolved := against
+	if strings.EqualFold(against, "currentcolor") {
+		resolved = theme.CSS("fg")
+	} else if css := theme.CSS(against); css != "" {
+		resolved = css
+	}
+	return InkOn(resolved, fallback)
+}
+
+// CornerRadius returns the corner radius of a rect: the theme's diagram radius
+// clamped to the rect for ThemeRadius rects, otherwise R. A nil theme uses the
+// default theme.
+func (e Element) CornerRadius(theme *token.Theme) float64 {
+	if e.ThemeRadius {
+		if theme == nil {
+			theme = token.Default()
+		}
+		w, h := max(0, coordinate(e.W)), max(0, coordinate(e.H))
+		return min(float64(theme.Diagram.Normalized().Radius), w/2, h/2)
+	}
+	if e.R > 0 && finite(e.R) {
+		return e.R
+	}
+	return 0
+}
+
+// PaintColor resolves a paint to a color: "none" is transparent, currentColor is
+// the foreground, and a theme role or CSS color literal is looked up in theme.
+// Any other paint uses the fallback role.
+func PaintColor(theme *token.Theme, paint, fallback string) token.Color {
+	paint = strings.TrimSpace(paint)
+	switch {
+	case strings.EqualFold(paint, "none"):
+		return token.Color{}
+	case strings.EqualFold(paint, "currentColor"):
+		color, _ := theme.Color("fg")
+		return color
+	case paint != "":
+		if color, ok := theme.Color(paint); ok {
+			return color
+		}
+		if color, err := token.ParseColor(paint); err == nil {
+			return color
+		}
+	}
+	color, _ := theme.Color(fallback)
+	return color
+}
 
 // ValidColor reports whether raw is a CSS color literal supported by the renderer.
 // Semantic theme roles and context-dependent CSS paint values are resolved separately.

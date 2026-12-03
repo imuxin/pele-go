@@ -54,18 +54,7 @@ func (r *svgRenderer) elementStyle(kind string, s Style) {
 }
 
 func (r *svgRenderer) fillPaint(kind string, s Style, fallback string) string {
-	if kind == "text" && strings.TrimSpace(s.Fill) == "" {
-		if against := strings.TrimSpace(s.InkAgainst); against != "" {
-			resolved := against
-			if strings.EqualFold(against, "currentcolor") {
-				resolved = r.theme.CSS("fg")
-			} else if css := r.theme.CSS(against); css != "" {
-				resolved = css
-			}
-			return r.paint(InkOn(resolved, fallback), fallback)
-		}
-	}
-	return r.paint(s.Fill, fallback)
+	return r.paint(s.FillPaint(kind, r.theme, fallback), fallback)
 }
 
 func (r *svgRenderer) fontStyle(s Style) {

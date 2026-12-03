@@ -20,13 +20,14 @@ cmd/pele ───► pele ───► internal/diagrams/<family> ───► 
   │             └──► scene ──► token
   └──► token, token/preset
 examples/gallery ──► ui ──► pele, scene, theme, MyGo
+raster ──► scene, token, go-text, rasterx, x/image
                        theme ──► token, token/preset, MyGo
                        token/preset ──► token ──► Go standard library
 ```
 
 The root package and `internal/syntax` manage source limits, preprocessing, original line numbers, and dispatch. Diagram directories retain the short names used by upstream's `src/diagrams`. Diagram types are registered statically, and each package owns its model, syntax, and geometry. Node measurement, layering, cycle handling, and boundary intersections for compound directed graphs are collected in `internal/graph`. Sequence diagrams, calendars, and coordinate charts have their own layouts. Each layout produces new elements from the parsed model, so callers can render concurrently with different fonts, widths, and themes.
 
-The drawing contract preserves concrete geometry, semantic colors, and text. The SVG backend handles XML escaping, style and link validation, accessible names, and output limits. MyGo consumes the same geometry, with colors determined by the semantic theme of the enclosing subtree. The library, CLI, and token layer can run independently without a window system.
+The drawing contract preserves concrete geometry, semantic colors, and text. The SVG backend handles XML escaping, style and link validation, accessible names, and output limits. MyGo consumes the same geometry, with colors determined by the semantic theme of the enclosing subtree. `raster` draws the same geometry into an `*image.RGBA` for hosts that show bitmaps, such as terminal graphics protocols; its `Fonts` resolves system fonts with the embedded Go fonts as the fallback, and its `Measure` is passed to layout so labels fit. The library, CLI, and token layer can run independently without a window system.
 
 ## Contracts between slices
 

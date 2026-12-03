@@ -2,7 +2,6 @@ package ui
 
 import (
 	"math"
-	"strings"
 
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go/scene"
@@ -221,14 +220,7 @@ func (v diagramViewport) shapePath(e scene.Element, tokens *token.Theme) *mygo.P
 	if e.Kind == "ellipse" {
 		ellipse(path, box.X, box.Y, box.W, box.H)
 	} else {
-		r := e.R
-		if e.ThemeRadius {
-			if tokens == nil {
-				tokens = token.Default()
-			}
-			r = float64(tokens.Diagram.Normalized().Radius)
-		}
-		radius := positiveSize(min(r, e.W/2, e.H/2) * v.scale)
+		radius := positiveSize(min(e.CornerRadius(tokens), e.W/2, e.H/2) * v.scale)
 		roundedRect(path, box.X, box.Y, box.W, box.H, radius)
 	}
 	return path
@@ -300,19 +292,7 @@ func (a diagramPainter) color(paint, fallback string) mygo.Color {
 }
 
 func (a diagramPainter) fillColor(kind string, style scene.Style, fallback string) mygo.Color {
-	paint := style.Fill
-	if kind == "text" && strings.TrimSpace(paint) == "" {
-		if against := strings.TrimSpace(style.InkAgainst); against != "" {
-			resolved := against
-			if strings.EqualFold(against, "currentcolor") {
-				resolved = a.tokens.CSS("fg")
-			} else if css := a.tokens.CSS(against); css != "" {
-				resolved = css
-			}
-			paint = scene.InkOn(resolved, fallback)
-		}
-	}
-	fill := a.color(paint, fallback)
+	fill := a.color(style.FillPaint(kind, a.tokens, fallback), fallback)
 	if opacity := style.FillOpacity(); opacity < 1 && fill.A != 0 {
 		fill = fill.Alpha(float32(opacity))
 	}
@@ -320,22 +300,10 @@ func (a diagramPainter) fillColor(kind string, style scene.Style, fallback strin
 }
 
 func diagramColor(tokens *token.Theme, paint, fallback string) mygo.Color {
-	paint = strings.TrimSpace(paint)
-	if strings.EqualFold(paint, "none") {
+	color := scene.PaintColor(tokens, paint, fallback)
+	if color == (token.Color{}) {
 		return mygo.Color{}
 	}
-	if strings.EqualFold(paint, "currentColor") {
-		return theme.Color(tokens.Colors.Foreground)
-	}
-	if paint != "" {
-		if color, ok := tokens.Color(paint); ok {
-			return theme.Color(color)
-		}
-		if color, err := token.ParseColor(paint); err == nil {
-			return theme.Color(color)
-		}
-	}
-	color, _ := tokens.Color(fallback)
 	return theme.Color(color)
 }
 

@@ -2,7 +2,6 @@ package scene
 
 import (
 	"errors"
-	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -254,14 +253,7 @@ func (r *svgRenderer) points(points []Point) {
 }
 
 func (r *svgRenderer) rectRadius(e Element) float64 {
-	if e.ThemeRadius {
-		w, h := max(0, coordinate(e.W)), max(0, coordinate(e.H))
-		return min(float64(r.theme.Diagram.Normalized().Radius), w/2, h/2)
-	}
-	if e.R > 0 && finite(e.R) {
-		return e.R
-	}
-	return 0
+	return e.CornerRadius(r.theme)
 }
 
 func hasPathCmds(cmds []PathCmd) bool {
@@ -345,7 +337,7 @@ func (r *svgRenderer) label(e Element) {
 		return
 	}
 	x, y := number(e.X), e.Y
-	lineHeight := positive(math.Round(e.Size*1.3), e.Size)
+	lineHeight := e.LineHeight()
 	for {
 		r.write("<tspan")
 		r.attr("x", x)

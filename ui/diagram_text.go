@@ -2,7 +2,6 @@ package ui
 
 import (
 	"html"
-	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,8 +14,7 @@ import (
 
 const defaultFontSize = 16
 
-// These patterns match the breaks and entities accepted by the scene SVG renderer.
-const labelBreak = `(?i)<br[\s\p{Zs}]*/?>|\\n|\r\n?|\n`
+// This pattern matches the entities accepted by the scene SVG renderer.
 const labelEntity = `(?:&#[xX][0-9A-Fa-f]+|[&]?#(?:[0-9]+|[A-Za-z][A-Za-z0-9]*)|&[A-Za-z][A-Za-z0-9]*);`
 
 type textShapeKey struct {
@@ -26,7 +24,6 @@ type textShapeKey struct {
 
 type labelShaper struct {
 	font   mygo.Font
-	breaks *regexp.Regexp
 	entity *regexp.Regexp
 	shaped map[textShapeKey]*mygo.TextLayout
 }
@@ -39,7 +36,6 @@ type labelLine struct {
 func newLabelShaper(font mygo.Font) *labelShaper {
 	return &labelShaper{
 		font:   font,
-		breaks: regexp.MustCompile(labelBreak),
 		entity: regexp.MustCompile(labelEntity),
 		shaped: make(map[textShapeKey]*mygo.TextLayout),
 	}
@@ -52,11 +48,7 @@ func (s *labelShaper) measure(text string, size float64) float64 {
 }
 
 func (s *labelShaper) lines(element scene.Element) []labelLine {
-	size := fontSize(element.Size)
-	lineHeight := math.Round(size * 1.3)
-	if lineHeight <= 0 {
-		lineHeight = size
-	}
+	size, lineHeight := fontSize(element.Size), element.LineHeight()
 	var anchor float32
 	switch element.Anchor {
 	case "middle":
@@ -65,8 +57,8 @@ func (s *labelShaper) lines(element scene.Element) []labelLine {
 		anchor = 1
 	}
 	var lines []labelLine
-	for i, raw := range s.breaks.Split(element.Text, -1) {
-		text := inlineText(s.decode(raw))
+	for i, raw := range element.TextLines() {
+		text := inlineText(raw)
 		if text == "" {
 			continue
 		}
@@ -107,12 +99,9 @@ func (s *labelShaper) decode(text string) string {
 }
 
 func (s *labelShaper) plain(element scene.Element) string {
-	if element.Literal {
-		return normalizeSpace(inlineText(element.Text))
-	}
 	var parts []string
-	for _, raw := range s.breaks.Split(element.Text, -1) {
-		if line := normalizeSpace(inlineText(s.decode(raw))); line != "" {
+	for _, raw := range element.TextLines() {
+		if line := normalizeSpace(inlineText(raw)); line != "" {
 			parts = append(parts, line)
 		}
 	}

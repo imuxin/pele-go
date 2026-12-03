@@ -19,6 +19,14 @@ const (
 	mygoUI     = mygoModule + "/ui"
 )
 
+// rasterModules are the pure Go glyph and vector rasterizers the raster
+// backend may use in place of a window system.
+var rasterModules = map[string]bool{
+	"github.com/go-text/typesetting": true,
+	"github.com/srwiley/rasterx":     true,
+	"golang.org/x/image":             true,
+}
+
 type goPackage struct {
 	ImportPath, Dir, Export            string
 	Standard                           bool
@@ -141,6 +149,7 @@ const (
 	tokens   layer = "token"
 	presets  layer = "preset"
 	bridge   layer = "theme bridge"
+	raster   layer = "raster"
 	sharedUI layer = "shared UI"
 	app      layer = "application"
 	tests    layer = "test gate"
@@ -175,6 +184,8 @@ func boundaryOf(path string) boundary {
 		return boundary{bridge, root}
 	case "ui":
 		return boundary{sharedUI, root}
+	case "raster":
+		return boundary{raster, root}
 	case "internal":
 		switch child {
 		case "diagrams":
@@ -213,6 +224,8 @@ func allowedImport(from, to boundary) bool {
 		return to.layer == tokens
 	case bridge:
 		return to.layer == tokens || to.layer == presets
+	case raster:
+		return to.layer == scene || to.layer == tokens
 	case sharedUI:
 		return to.layer == core || to.layer == scene || to.layer == bridge || to.layer == tokens
 	case app:
@@ -252,6 +265,7 @@ func checkDependencies(t *testing.T, module string, pkg goPackage, pkgs map[stri
 			}
 		case from.headless():
 			// The transitive dependency check below includes direct imports.
+		case from.layer == raster && dep.Module != nil && rasterModules[dep.Module.Path]:
 		case dep.Module != nil && dep.Module.Path == mygoModule:
 			// Framework adapters and applications use the declared MyGo module.
 		default:
@@ -295,6 +309,9 @@ func TestImportDirections(t *testing.T) {
 		{"theme", "token/preset", true},
 		{"theme", "scene", false},
 		{"ui", "theme", true},
+		{"raster", "scene", true},
+		{"raster", "ui", false},
+		{".", "raster", false},
 		{"ui/widget", "token/preset", false},
 		{"ui/widget", "examples/gallery", false},
 		{"examples/gallery/live", "examples/gallery/assets", true},

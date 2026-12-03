@@ -39,6 +39,29 @@ func (o Options) MeasureLiteral(text string) float64 {
 	return o.measureLine(text, positive(o.FontSize, defaultFontSize), 0)
 }
 
+// TextLines returns the decoded lines of a text element, split at the label
+// breaks the SVG renderer honors. A Literal element is a single line.
+func (e Element) TextLines() []string {
+	if e.Literal {
+		return []string{e.Text}
+	}
+	var lines []string
+	for text := e.Text; ; {
+		line, rest, more := cutLabelLine(text)
+		lines = append(lines, decodeEntities(line))
+		if !more {
+			return lines
+		}
+		text = rest
+	}
+}
+
+// LineHeight returns the distance between the baselines of a text element.
+func (e Element) LineHeight() float64 {
+	size := positive(e.Size, defaultFontSize)
+	return positive(math.Round(size*1.3), size)
+}
+
 func cutLabelLine(text string) (line, rest string, more bool) {
 	if at := labelBreak.FindStringIndex(text); at != nil {
 		return text[:at[0]], text[at[1]:], true
