@@ -9,12 +9,13 @@ import (
 
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
+	"github.com/imuxin/pele-go/internal/uitest"
 	"github.com/imuxin/pele-go/token"
 	"github.com/imuxin/pele-go/token/preset"
 )
 
 func TestGalleryEditing(t *testing.T) {
-	tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
+	tt := uitest.New(t, newGallery().view, windowWidth, windowHeight)
 	access(t, tt, mygo.RoleImage, "Shelter adoptions")
 	if source := access(t, tt, mygo.RoleTextField, "Mermaid source"); !source.Multiline || !strings.HasPrefix(source.Value, "pie showData") {
 		t.Fatalf("initial source field = %+v", source)
@@ -77,7 +78,7 @@ func TestGalleryEditing(t *testing.T) {
 }
 
 func TestGalleryQuickJump(t *testing.T) {
-	tt := mygo.NewTester(newGallery().view, 590, 620)
+	tt := uitest.New(t, newGallery().view, 590, 620)
 	if _, ok := tt.AccessByRole(mygo.RoleNavigation, "Diagram samples"); ok {
 		t.Fatal("narrow layout does not leave the sidebar's space for the diagram")
 	}
@@ -107,7 +108,7 @@ func TestGalleryQuickJump(t *testing.T) {
 	tt.Type("library")
 	// The matching C4 and Class samples precede Journey and Sequence.
 	tt.Key(0, mygo.KeyDown)
-	if choice := access(t, tt, mygo.RoleOption, "Class · Library loans"); !choice.Selected || !choice.Focused {
+	if choice := access(t, tt, mygo.RoleListItem, "Class · Library loans"); !choice.Selected || !choice.Focused {
 		t.Fatalf("keyboard result was not exposed to assistive technology: %+v", choice)
 	}
 	tt.Key(0, mygo.KeyEnter)
@@ -126,7 +127,7 @@ func TestQuickJumpKeepsEditorFocus(t *testing.T) {
 		{"narrow", 590},
 	} {
 		t.Run(layout.name, func(t *testing.T) {
-			tt := mygo.NewTester(newGallery().view, layout.width, 620)
+			tt := uitest.New(t, newGallery().view, float32(layout.width), 620)
 			click(t, tt, "Mermaid source")
 			openJump(t, tt)
 			tt.Type("engine")
@@ -148,7 +149,7 @@ func TestQuickJumpKeepsEditorFocus(t *testing.T) {
 }
 
 func TestQuickJumpRestoresFocusAcrossResize(t *testing.T) {
-	tt := mygo.NewTester(newGallery().view, windowWidth, 620)
+	tt := uitest.New(t, newGallery().view, windowWidth, 620)
 	click(t, tt, "Filter samples")
 	openJump(t, tt)
 	tt.Type("engine")
@@ -162,7 +163,7 @@ func TestQuickJumpRestoresFocusAcrossResize(t *testing.T) {
 	click(t, tt, "Mermaid source")
 	openJump(t, tt)
 	tt.Type("pie")
-	tt.SetSize(590, 620)
+	tt.Resize(590, 620)
 	click(t, tt, "Pie chart · Shelter adoptions")
 	access(t, tt, mygo.RoleImage, "Shelter adoptions")
 	if !tt.Focused("Mermaid source") {
@@ -170,7 +171,7 @@ func TestQuickJumpRestoresFocusAcrossResize(t *testing.T) {
 	}
 
 	openJump(t, tt)
-	tt.SetSize(windowWidth, 620)
+	tt.Resize(windowWidth, 620)
 	tt.Key(0, mygo.KeyEscape)
 	access(t, tt, mygo.RoleImage, "Shelter adoptions")
 	if !tt.Focused("Mermaid source") {
@@ -179,7 +180,7 @@ func TestQuickJumpRestoresFocusAcrossResize(t *testing.T) {
 
 	click(t, tt, "Dark mode")
 	openJump(t, tt)
-	tt.SetSize(590, 620)
+	tt.Resize(590, 620)
 	tt.Key(0, mygo.KeyEscape)
 	if !tt.Focused("Dark mode") {
 		t.Fatal("Escape did not restore the theme switch after resize")
@@ -187,7 +188,7 @@ func TestQuickJumpRestoresFocusAcrossResize(t *testing.T) {
 }
 
 func TestGalleryThemeAndLayout(t *testing.T) {
-	tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
+	tt := uitest.New(t, newGallery().view, windowWidth, windowHeight)
 	natural := access(t, tt, mygo.RoleImage, "Shelter adoptions").Bounds
 	assertTheme(t, tt, natural, preset.Light())
 	click(t, tt, "Dark mode")
@@ -207,7 +208,7 @@ func TestGalleryThemeAndLayout(t *testing.T) {
 		t.Fatalf("compact layout did not move the legend below the pie: natural %v, compact %v", natural, compact)
 	}
 	click(t, tt, "Natural")
-	tt.SetSize(560, 500)
+	tt.Resize(560, 500)
 	fit := access(t, tt, mygo.RoleImage, "Shelter adoptions").Bounds
 	if fit.H >= natural.H {
 		t.Fatalf("fit did not adapt to the short preview: %v, natural %v", fit, natural)
@@ -226,7 +227,7 @@ func TestGalleryThemeAndLayout(t *testing.T) {
 		t.Fatalf("Down did not scroll the full-size diagram: before %v, after %v", full, panned)
 	}
 
-	tt.SetSize(windowWidth, windowHeight)
+	tt.Resize(windowWidth, windowHeight)
 	source := access(t, tt, mygo.RoleTextField, "Mermaid source").Bounds
 	tt.Key(mygo.Cmd, mygo.KeyEqual)
 	if zoomed := access(t, tt, mygo.RoleTextField, "Mermaid source").Bounds; zoomed == source {
@@ -246,7 +247,7 @@ func TestGalleryThemeAndLayout(t *testing.T) {
 }
 
 func TestGalleryAgyThemeSwitch(t *testing.T) {
-	tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
+	tt := uitest.New(t, newGallery().view, windowWidth, windowHeight)
 	pie := access(t, tt, mygo.RoleImage, "Shelter adoptions").Bounds
 	assertTheme(t, tt, pie, preset.Light())
 
@@ -310,7 +311,7 @@ func TestGalleryAgyThemeSwitch(t *testing.T) {
 	tt.Key(0, mygo.KeyEnter)
 	assertTheme(t, tt, access(t, tt, mygo.RoleImage, "Shelter adoptions").Bounds, preset.Light())
 
-	tt.SetSize(560, 500)
+	tt.Resize(560, 500)
 	title := access(t, tt, mygo.RoleHeading, "Mermaid Gallery").Bounds
 	find := access(t, tt, mygo.RoleButton, "Find sample").Bounds
 	themeGroup := access(t, tt, mygo.RoleRadioGroup, "Theme").Bounds
@@ -337,7 +338,7 @@ func TestGalleryEdgeStyleOverride(t *testing.T) {
 		}
 	})
 
-	tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
+	tt := uitest.New(t, newGallery().view, windowWidth, windowHeight)
 	openJump(t, tt)
 	tt.Type("flowchart")
 	tt.Key(0, mygo.KeyEnter)
@@ -454,16 +455,19 @@ func TestGalleryEdgeStyleOverride(t *testing.T) {
 		{680, windowHeight},
 		{560, 500},
 	} {
-		tt.SetSize(size.width, size.height)
+		tt.Resize(float32(size.width), float32(size.height))
 		assertPreviewHeaderLayout(t, tt, size.width, size.height)
 	}
 
-	tt.SetSize(680, windowHeight)
+	tt.Resize(680, windowHeight)
 	click(t, tt, "Smooth")
 	if !access(t, tt, mygo.RoleRadio, "Smooth").Checked {
 		t.Fatal("Smooth could not be clicked at 680px window width")
 	}
-	tt.SetSize(windowWidth, windowHeight)
+	tt.Resize(windowWidth, windowHeight)
+	if !tt.Focused("Smooth") {
+		t.Fatal("resizing replaced the focused routing control")
+	}
 	click(t, tt, "Auto")
 	if !access(t, tt, mygo.RoleRadio, "Auto").Checked {
 		t.Fatal("Auto could not be clicked at 1260px window width")
@@ -474,7 +478,7 @@ func TestGalleryCatalog(t *testing.T) {
 	if len(samples) != 33 {
 		t.Fatalf("catalog has %d Mermaid types, want 33", len(samples))
 	}
-	tt := mygo.NewTester(newGallery().view, 800, 560)
+	tt := uitest.New(t, newGallery().view, 800, 560)
 	seen := make(map[string]bool)
 	for _, s := range samples {
 		if actual := pele.DetectType(s.source); actual != s.kind || seen[s.kind] {
@@ -557,7 +561,7 @@ func openJump(t *testing.T, tt *mygo.Tester) {
 	}
 }
 
-func access(t *testing.T, tt *mygo.Tester, role mygo.Role, name string) mygo.AccessInfo {
+func access(t *testing.T, tt *mygo.Tester, role mygo.AccessRole, name string) mygo.AccessInfo {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, name)
 	if !ok {
@@ -680,4 +684,22 @@ func assertPreviewHeaderLayout(t *testing.T, tt *mygo.Tester, width, height int)
 
 func rectsOverlap(a, b mygo.Rect) bool {
 	return a.X < b.X+b.W-0.5 && a.X+a.W > b.X+0.5 && a.Y < b.Y+b.H-0.5 && a.Y+a.H > b.Y+0.5
+}
+
+func TestGalleryRetainedControls(t *testing.T) {
+	g := newGallery()
+	tt := uitest.New(t, g.view, windowWidth, windowHeight)
+	tt.Frame()
+	before := tt.Stats()
+	parsed := g.parsed.Peek().diagram
+	click(t, tt, "Dark mode")
+	click(t, tt, "Compact")
+	click(t, tt, "100%")
+	click(t, tt, "Ortho")
+	if parsed != g.parsed.Peek().diagram {
+		t.Fatal("changing the presentation reparsed the source")
+	}
+	if after := tt.Stats(); after.Made != before.Made || after.Shaped != before.Shaped {
+		t.Fatalf("changing the presentation remounted controls: %+v -> %+v", before, after)
+	}
 }

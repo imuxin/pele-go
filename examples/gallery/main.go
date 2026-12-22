@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	desktop "github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
 	"github.com/imuxin/pele-go/theme"
@@ -38,7 +39,7 @@ func main() {
 				desktop.Theme.SetSource(desktop.ThemeLight)
 			}
 		}
-		g.setNativeTheme(g.dark)
+		g.setNativeTheme(g.dark.Peek())
 		desktop.NewWindow(desktop.WindowOptions{
 			Title: "Pele Mermaid Gallery", Width: windowWidth, Height: windowHeight,
 			MinWidth: 560, MinHeight: 500, Content: mygo.View(g.view),
@@ -50,114 +51,97 @@ func main() {
 }
 
 type gallery struct {
-	current        int
-	drafts         [len(samples)]string
-	themes         *token.Registry
-	themeGroup     int
-	dark           bool
-	edgeOverride   int
-	layout, scale  int
-	editor         mygo.Handle
-	setNativeTheme func(bool)
+	current, themeGroup, edgeOverride, layout, scale *mygo.Signal[int]
+	dark, jump                                       *mygo.Signal[bool]
+	source, filter                                   *mygo.Signal[string]
+	parsed                                           *mygo.Memo[preview]
+	setNativeTheme                                   func(bool)
+}
 
-	lastSource string
-	parsed     *pele.Diagram
-	parseError error
-
-	overrideBase  *token.Theme
-	overrideEdge  token.EdgeStyle
-	overrideTheme *token.Theme
+type preview struct {
+	diagram *pele.Diagram
+	err     error
 }
 
 func newGallery() *gallery {
-	g := &gallery{themes: preset.Registry()}
-	for i, s := range samples {
-		g.drafts[i] = s.source
-		if s.kind == "pie" {
-			g.current = i
+	initial := 0
+	for i, sample := range samples {
+		if sample.kind == "pie" {
+			initial = i
+			break
 		}
 	}
-	return g
+	return &gallery{
+		current:      mygo.NewSignal(initial),
+		source:       mygo.NewSignal(samples[initial].source),
+		filter:       mygo.NewSignal(""),
+		themeGroup:   mygo.NewSignal(0),
+		dark:         mygo.NewSignal(false),
+		edgeOverride: mygo.NewSignal(0),
+		layout:       mygo.NewSignal(0),
+		scale:        mygo.NewSignal(0),
+		jump:         mygo.NewSignal(false),
+	}
 }
 
 func (g *gallery) activeTheme() *token.Theme {
-	group := "pele"
-	if g.themeGroup == 1 {
-		group = "agy"
-	}
-	mode := token.ModeLight
-	if g.dark {
-		mode = token.ModeDark
-	}
+	group := g.themeGroup.Get()
+	dark := g.dark.Get()
 	base := preset.Light()
-	if g.themes != nil {
-		if t, ok := g.themes.ByGroupMode(group, mode); ok {
-			base = t
-		}
+	switch {
+	case group == 1 && dark:
+		base = preset.AgyDark()
+	case group == 1:
+		base = preset.AgyLight()
+	case dark:
+		base = preset.Dark()
 	}
-	style, ok := edgeOverrideStyle(g.edgeOverride)
-	if !ok {
+	edges := [...]token.EdgeStyle{"", token.EdgeSmooth, token.EdgeOrthogonal, token.EdgeRoundedStep, token.EdgeLinear}
+	i := g.edgeOverride.Get()
+	if i <= 0 || i >= len(edges) || edges[i] == base.Diagram.EdgeStyle {
 		return base
 	}
-	if g.overrideTheme != nil && g.overrideBase == base && g.overrideEdge == style {
-		return g.overrideTheme
-	}
-	cloned := base.Clone()
-	cloned.Diagram.EdgeStyle = style
-	g.overrideBase, g.overrideEdge, g.overrideTheme = base, style, cloned
-	return cloned
+	t := base.Clone()
+	t.Diagram.EdgeStyle = edges[i]
+	return t
 }
 
-func edgeOverrideStyle(index int) (token.EdgeStyle, bool) {
-	switch index {
-	case 1:
-		return token.EdgeSmooth, true
-	case 2:
-		return token.EdgeOrthogonal, true
-	case 3:
-		return token.EdgeRoundedStep, true
-	case 4:
-		return token.EdgeLinear, true
-	default:
-		return "", false
-	}
-}
+func (g *gallery) view() {
+	c := mygo.Current()
+	mygo.Shortcut(mygo.Cmd, mygo.KeyEqual, func() { c.SetZoom(min(1.5, c.Zoom()+.1)) })
+	mygo.Shortcut(mygo.Cmd, mygo.KeyMinus, func() { c.SetZoom(max(.75, c.Zoom()-.1)) })
+	mygo.Shortcut(mygo.Cmd, mygo.Key0, func() { c.SetZoom(1) })
+	mygo.Shortcut(mygo.Cmd, mygo.KeyK, g.toggleJump)
 
-func (g *gallery) view(c *mygo.Context) {
-	switch {
-	case c.Shortcut(mygo.Cmd, mygo.KeyEqual):
-		c.SetZoom(min(1.5, c.Zoom()+.1))
-	case c.Shortcut(mygo.Cmd, mygo.KeyMinus):
-		c.SetZoom(max(.75, c.Zoom()-.1))
-	case c.Shortcut(mygo.Cmd, mygo.Key0):
-		c.SetZoom(1)
+	mygo.Watch(g.activeTheme, func(t, _ *token.Theme) { theme.Apply(t) })
+	// A single retained field owns native selection, focus and composition.
+	// Only the active sample participates in the reactive graph.
+	var drafts [len(samples)]string
+	for i, sample := range samples {
+		drafts[i] = sample.source
 	}
-	t := g.activeTheme()
-	theme.Apply(c, t)
-	width, height := c.Size()
-	jump := mygo.Local(c.Root(), jumpKey{}, func() jumpState { return jumpState{} })
-	if jump.takeEditorFocus() {
-		// The modal is gone and this build binds the selected sample's editor.
-		g.editor.Focus(c)
-	}
-	if c.Shortcut(mygo.Cmd, mygo.KeyK) {
-		jump.toggle(g.editor.Focused(c))
-	}
-
-	mygo.Column(c).Fill().Gap(divider).Background(theme.Color(t.Colors.Border.Alpha(.55))).Children(func() {
-		g.toolbar(c, t, jump, width)
-		g.workspace(c, t, width, max(1, height-toolbarHeight-divider))
+	active := g.current.Peek()
+	mygo.Watch(g.current.Get, func(i, _ int) {
+		if i != active {
+			drafts[active] = g.source.Peek()
+			active = i
+			g.source.Set(drafts[i])
+		}
 	})
-	g.quickJump(c, t, jump, width, height)
+	g.parsed = mygo.NewMemo(func() preview {
+		source := g.source.Get()
+		if strings.TrimSpace(source) == "" {
+			return preview{}
+		}
+		diagram, err := pele.Parse(source)
+		return preview{diagram, err}
+	})
+	size := c.Size()
+	mygo.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(divider), s.Background(s.Palette.Border.Alpha(.55))).Children(func() {
+		g.toolbar(size)
+		g.workspace(size)
+	})
+	g.quickJump()
 }
 
-func (g *gallery) parse(source string) {
-	if source == g.lastSource {
-		return
-	}
-	g.lastSource = source
-	g.parsed, g.parseError = nil, nil
-	if strings.TrimSpace(source) != "" {
-		g.parsed, g.parseError = pele.Parse(source)
-	}
-}
+func (g *gallery) toggleJump() { g.jump.Set(!g.jump.Peek()) }

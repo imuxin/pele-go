@@ -61,33 +61,45 @@ func exportGallery(dir string) error {
 		if err := os.MkdirAll(out, 0o755); err != nil {
 			return err
 		}
-		tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
-		if target.agy {
-			if err := tt.Click("Agy"); err != nil {
-				return err
-			}
-			if seg, ok := tt.AccessByRole(mygo.RoleRadio, "Agy"); !ok || !seg.Checked {
-				return errors.New("agy theme did not activate")
-			}
-		}
-		if target.dark {
-			if err := tt.Click("Dark mode"); err != nil {
-				return err
-			}
-			if mode, ok := tt.AccessByRole(mygo.RoleSwitch, "Dark mode"); !ok || !mode.Checked {
-				return errors.New("dark mode did not activate")
-			}
-		}
-		for _, s := range samples {
-			if err := captureSample(tt, out, s); err != nil {
-				problems = append(problems, err)
-				continue
-			}
-			written++
+		n, err := exportTheme(out, target)
+		written += n
+		if err != nil {
+			problems = append(problems, err)
 		}
 	}
 	log.Printf("Wrote %d gallery PNGs to %s", written, dir)
 	return errors.Join(problems...)
+}
+
+func exportTheme(out string, target snapshotTarget) (int, error) {
+	var problems []error
+	written := 0
+	tt := mygo.NewTester(newGallery().view, windowWidth, windowHeight)
+	defer tt.Close()
+	if target.agy {
+		if err := tt.Click("Agy"); err != nil {
+			return 0, err
+		}
+		if seg, ok := tt.AccessByRole(mygo.RoleRadio, "Agy"); !ok || !seg.Checked {
+			return 0, errors.New("agy theme did not activate")
+		}
+	}
+	if target.dark {
+		if err := tt.Click("Dark mode"); err != nil {
+			return 0, err
+		}
+		if mode, ok := tt.AccessByRole(mygo.RoleSwitch, "Dark mode"); !ok || !mode.Checked {
+			return 0, errors.New("dark mode did not activate")
+		}
+	}
+	for _, s := range samples {
+		if err := captureSample(tt, out, s); err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		written++
+	}
+	return written, errors.Join(problems...)
 }
 
 // Info draws only its version text. An accessibility node or a nonempty
@@ -97,10 +109,11 @@ func checkSnapshotText() error {
 	if err != nil {
 		return fmt.Errorf("parse Info for snapshot preflight: %w", err)
 	}
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, preset.Light())
-		ui.Diagram(c, info)
+	tt := mygo.NewTester(func() {
+		theme.Apply(preset.Light())
+		ui.Diagram(info)
 	}, 240, 80)
+	defer tt.Close()
 	return requireTextPixels(tt.Image())
 }
 
@@ -132,7 +145,7 @@ func captureSample(tt *mygo.Tester, dir string, s sample) error {
 		}
 		return fmt.Errorf("preview %s has no visible drawing", s.kind)
 	}
-	tt.Move(-1, -1)
+	tt.MoveTo(mygo.Point{X: -1, Y: -1})
 	path := filepath.Join(dir, s.kind+".png")
 	file, err := os.Create(path)
 	if err != nil {

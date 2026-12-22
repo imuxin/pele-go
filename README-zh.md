@@ -42,7 +42,32 @@ func main() {
 
 ## 在 MyGo 中显示
 
-在加载或修改源文本时调用 `pele.Parse`，在视图构建时调用 `ui.Diagram(c, parsed)`，其中 `ui` 指 `github.com/imuxin/pele-go/ui`。`theme.Apply` 与 `theme.Scoped` 分别设置窗口和子树主题。原生组件的 `DiagramProps` 支持链接回调 `OnLink` 和图片回调 `ResolveImage`。已有布局可通过 `Drawing` 传入组件，保留导出 SVG 时使用的图元坐标。
+原生组件使用 MyGo 1.0，预发布版本的具体提交固定在 `go.mod`。在 MyGo 视图中用 `ui.Diagram(parsed)` 挂载静态图表。组件从窗口获取上下文，键名通过返回元素的 `.Key(...)` 设置。
+
+实时预览时，在源文本变化后调用 `pele.Parse`，再在 UI 线程更新图表信号。这样调整尺寸、切换配色时就可以复用布局。
+
+```go
+package preview
+
+import (
+	mygo "github.com/egoist/mygo/ui"
+	"github.com/imuxin/pele-go"
+	"github.com/imuxin/pele-go/theme"
+	"github.com/imuxin/pele-go/token/preset"
+	"github.com/imuxin/pele-go/ui"
+)
+
+func View(diagram *mygo.Signal[*pele.Diagram]) {
+	theme.ApplyThemes(preset.Light(), preset.Dark())
+	ui.DiagramFunc(func() (*pele.Diagram, ui.DiagramProps) {
+		return diagram.Get(), ui.DiagramProps{Width: 480}
+	}).Key("mermaid-preview")
+}
+```
+
+`theme.Apply(t)` 固定窗口主题，`theme.Scoped(t).Children(fn)` 设置静态子树主题，`theme.ScopedFunc(active.Get, fn)` 支持原地切换子树主题。自定义组件在挂载时用 `read := theme.Bound()` 捕获作用域，在后续绑定内调用 `read()`。
+
+`DiagramProps.OnLink` 接收资源策略允许的链接。`ResolveImage` 可以读取已解码的图片信号。通过 `Drawing` 传入只读布局可与 SVG 导出共享图元坐标，布局变化时请替换指针。错误恢复和响应式画布可参考[画廊源码](examples/gallery/workspace.go)。
 
 交互画廊可编辑全部 33 类样例，切换亮暗主题，并通过 `Cmd+K` 或 `Ctrl+K` 跳转。
 
@@ -55,6 +80,6 @@ Linux 画廊的文本渲染需要 Pango 和字体。安装方式及键盘操作�
 
 ## 验证与兼容范围
 
-`make ci` 检查 gofmt、vet、全仓构建，并执行无缓存竞态测试和分层架构测试。`go test ./internal/compat` 单独重放固定版本的 522 个上游文档样例，覆盖全部图种。测试还核对类型别名、SVG 结构、几何、诊断，以及固定时钟下源码与已解析模型的重复渲染结果。可指定用例运行，例如 `go test ./internal/compat -run '^TestDocumentationCorpus$/^flowchart$/^example-007$'`。
+`make ci` 检查格式，运行 `go tool mygo vet .`，在禁用 cgo 的条件下构建普通版和 `mygo_noinspector` 版，再运行无缓存竞态测试和分层架构测试。`go test ./internal/compat` 单独重放固定版本的 522 个上游文档样例，覆盖全部图种。测试还核对类型别名、SVG 结构、几何、诊断，以及固定时钟下源码与已解析模型的重复渲染结果。可指定用例运行，例如 `go test ./internal/compat -run '^TestDocumentationCorpus$/^flowchart$/^example-007$'`。
 
 引擎使用 Go 布局和字体测量，几何间距、连线路径和宿主字体会影响最终图像。兼容性证据和分层设计分别见[语料来源](internal/compat/testdata/README.md)与[架构说明](docs/architecture-zh.md)。

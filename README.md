@@ -44,7 +44,32 @@ func main() {
 
 ## Display in MyGo
 
-Call `pele.Parse` when loading or editing the source text, then call `ui.Diagram(c, parsed)` when building the view, where `ui` refers to `github.com/imuxin/pele-go/ui`. Use `theme.Apply` to set the window theme and `theme.Scoped` to set the theme for a subtree. The native component's `DiagramProps` supports an `OnLink` callback for links and a `ResolveImage` callback for images. Pass an existing layout through `Drawing` to preserve the same element coordinates used when exporting SVG.
+The native UI targets MyGo 1.0. The exact pre-release revision is pinned in `go.mod`. Mount a static drawing with `ui.Diagram(parsed)` inside a MyGo view. The component takes its context from the window. Set the key on the returned element.
+
+For live previews, parse on source changes and set the diagram signal on the UI thread. Keep parsing separate from the presentation so resizing and recoloring can reuse the same scene.
+
+```go
+package preview
+
+import (
+	mygo "github.com/egoist/mygo/ui"
+	"github.com/imuxin/pele-go"
+	"github.com/imuxin/pele-go/theme"
+	"github.com/imuxin/pele-go/token/preset"
+	"github.com/imuxin/pele-go/ui"
+)
+
+func View(diagram *mygo.Signal[*pele.Diagram]) {
+	theme.ApplyThemes(preset.Light(), preset.Dark())
+	ui.DiagramFunc(func() (*pele.Diagram, ui.DiagramProps) {
+		return diagram.Get(), ui.DiagramProps{Width: 480}
+	}).Key("mermaid-preview")
+}
+```
+
+Use `theme.Apply(t)` for a fixed window theme, `theme.Scoped(t).Children(fn)` for one subtree, or `theme.ScopedFunc(active.Get, fn)` to switch that subtree in place. Capture `read := theme.Bound()` while mounting a custom component, then call `read()` from its bindings.
+
+`DiagramProps.OnLink` receives permitted links. `ResolveImage` can read a signal containing an already decoded image. Supply a read-only `Drawing` to share layout coordinates with SVG export. Replace the pointer when the layout changes. The [gallery source](examples/gallery/workspace.go) demonstrates error recovery and a responsive canvas.
 
 The interactive gallery lets you edit examples of all 33 diagram types, switch between light and dark themes, and navigate with `Cmd+K` or `Ctrl+K`.
 
@@ -57,7 +82,7 @@ On Linux, gallery text rendering requires Pango and fonts. See the [gallery guid
 
 ## Verification and compatibility
 
-`make ci` checks gofmt, runs vet, builds the entire repository, and runs uncached race and layered architecture tests. `go test ./internal/compat` separately replays 522 examples from a pinned version of the upstream documentation corpus, covering every diagram type. The tests also check type aliases, SVG structure, geometry, diagnostics, and repeated rendering from source and parsed models with a fixed clock. To run a specific case, for example:
+`make ci` checks formatting, runs `go tool mygo vet .`, builds with cgo disabled both with and without `mygo_noinspector`, and runs uncached race and architecture tests. `go test ./internal/compat` separately replays 522 examples from a pinned version of the upstream documentation corpus, covering every diagram type. The tests also check type aliases, SVG structure, geometry, diagnostics, and repeated rendering from source and parsed models with a fixed clock. To run a specific case, for example:
 
 ```sh
 go test ./internal/compat -run '^TestDocumentationCorpus$/^flowchart$/^example-007$'

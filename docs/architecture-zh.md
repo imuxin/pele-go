@@ -1,12 +1,14 @@
 # Pele Go 渲染引擎设计
 
-移植基线为 Pele 1.13.0（`3a2f075`），对应 Mermaid 12.1.0。目标是在 Go 进程内从 Mermaid 源文本生成 SVG，并在 MyGo 的即时模式界面绘制同一张图。参考实现有 33 种图表和 522 个文档样例。
+移植基线为 Pele 1.13.0（`3a2f075`），对应 Mermaid 12.1.0。目标是在 Go 进程内从 Mermaid 源文本生成 SVG，并在 MyGo 1.0 的保留式界面绘制同一张图。参考实现有 33 种图表和 522 个文档样例。
 
 ## 使用路径
 
 模块路径采用 `github.com/imuxin/pele-go`，根包名为 `pele`。`pele.Render(source, ...pele.Options)` 返回 `Result` 和 `error`。`Result` 携带 `SVG`、`Type`、`MermaidType`、`Width`、`Height` 与 `Links`。`pele.Parse` 返回可并发重复使用的 `*pele.Diagram`，后续可调用 `Layout` 获取 `scene.Drawing`，或调用 `Render` 生成 SVG。`pele.DetectType` 和 `pele.Supports` 供宿主在解析前检测输入。
 
-`cmd/pele` 从参数指定的文件或标准输入读取源文本，可选 `-theme` 指定内置主题，向文件或标准输出写 SVG。`ui.Diagram(c, parsed, ...ui.DiagramProps)` 把已解析的图呈现在 MyGo 元素中。传入 `DiagramProps.Drawing` 时，组件直接使用调用方的布局，可以与 SVG 导出共享准确的图元坐标。示例画廊提供可编辑源文本、错误位置、图种选择和主题切换。
+`cmd/pele` 从参数指定的文件或标准输入读取源文本，可选 `-theme` 指定内置主题，向文件或标准输出写 SVG。`ui.Diagram(parsed, ...ui.DiagramProps)` 把已解析的图呈现在 MyGo 元素中。传入 `DiagramProps.Drawing` 时，组件直接使用调用方的布局，可以与 SVG 导出共享准确的图元坐标。示例画廊提供可编辑源文本、错误位置、图种选择和主题切换。
+
+`ui.DiagramFunc` 在信号变化时读取新输入。布局缓存按模型或只读绘图指针、字体、语言以及参与布局的宽度、样式和资源策略区分。改变视口、配色或回调时保留几何数据。原生链接通过 MyGo 的 `Placer` 与画布共用同一帧的缩放和偏移。测试专用包 `internal/uitest` 负责窗口清理和响应式诊断，生产包不依赖它。
 
 ## 依赖与数据所有权
 

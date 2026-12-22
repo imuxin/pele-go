@@ -60,7 +60,8 @@ func (a diagramPainter) drawImage(e scene.Element, image mygo.ImageSource) {
 
 	// Use the same frame, mountain and sun as the graph's image placeholder.
 	a.drawShape(e)
-	line := scene.Style{Fill: "none", Stroke: e.Style.Stroke, Width: e.Style.Width, Dash: e.Style.Dash}
+	pen := &e.Style
+	line := scene.Style{Fill: "none", Stroke: pen.Stroke, Width: pen.Width, Dash: pen.Dash}
 	point := func(x, y float64) scene.Point { return scene.Point{X: e.X + x*e.W, Y: e.Y + y*e.H} }
 	a.drawPoints(scene.Element{Kind: "polyline", Style: line, Points: []scene.Point{
 		point(.1, .8), point(.36, .5), point(.56, .7), point(.73, .57), point(.9, .8),
@@ -159,7 +160,7 @@ func (a diagramPainter) drawSVGImage(svg *mygo.SVG, box mygo.Rect, fit mygo.Fit)
 	scx, scy := smallBox.X+smallBox.W/2, smallBox.Y+smallBox.H/2
 	transform := mygo.Scaling(zoomX, zoomY).Then(mygo.Translation(cx-scx, cy-scy))
 	a.p.Clip(box, 0, func() {
-		a.p.Transform(transform, scx, scy, func() {
+		a.p.Transform(transform.Around(scx, scy), func() {
 			a.p.Image(svg, smallBox, fit)
 		})
 	})

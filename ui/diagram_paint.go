@@ -3,6 +3,7 @@ package ui
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go/scene"
 	"github.com/imuxin/pele-go/theme"
@@ -64,7 +65,7 @@ func (d diagramDrawing) paint(p *mygo.Painter, viewport diagramViewport, tokens 
 	if viewport.scale == 0 {
 		return
 	}
-	paint := diagramPainter{p: p, tokens: d.resolveTheme(tokens), diagramViewport: viewport, images: images}
+	paint := diagramPainter{p: p, tokens: tokens, diagramViewport: viewport, images: images}
 	p.Clip(viewport.box, 0, func() {
 		for i, element := range d.elements {
 			paint.draw(i, element)
@@ -94,7 +95,7 @@ func (a diagramPainter) draw(index int, e diagramElement) {
 	}
 }
 
-func (a diagramPainter) drawText(e diagramElement, fill mygo.Color) {
+func (a diagramPainter) drawText(e diagramElement, fill s.Color) {
 	if fill.A == 0 || len(e.lines) == 0 {
 		return
 	}
@@ -102,9 +103,9 @@ func (a diagramPainter) drawText(e diagramElement, fill mygo.Color) {
 	scale := float32(a.scale)
 	// The scene's y is a baseline. Each shaped line carries its actual
 	// top and left offsets, including the fallback fonts used for its text.
-	a.p.Transform(mygo.Scaling(scale, scale), x, y, func() {
+	a.p.Transform(mygo.Scaling(scale, scale).Around(x, y), func() {
 		for _, line := range e.lines {
-			a.p.TextLayout(line.layout, x+line.left, y+line.top, fill)
+			a.p.Text(line.layout, x+line.left, y+line.top, fill)
 		}
 	})
 }
@@ -129,13 +130,13 @@ func (a diagramPainter) drawPoints(e scene.Element) {
 				x, y := a.point(point.X, point.Y)
 				points = append(points, [2]float32{x, y})
 			}
-			a.p.StrokePolyline(points, a.strokeWidth(e.Style.Width), stroke)
+			a.p.StrokePolyline(points, a.strokeWidth(&e.Style), stroke)
 		}
 		return
 	}
 	path := a.pointsPath(e.Points, e.Kind == "polygon")
 	a.fillPath(path, fill)
-	a.strokePath(path, stroke, e.Style.Width, dash, e.Style.RoundCap)
+	a.strokePath(path, stroke, a.strokeWidth(&e.Style), dash, e.Style.RoundCap)
 }
 
 func (a diagramPainter) drawPath(e scene.Element) {
@@ -146,7 +147,7 @@ func (a diagramPainter) drawPath(e scene.Element) {
 	fill := a.fillColor(e.Kind, e.Style, "none")
 	stroke := a.color(e.Style.Stroke, "line")
 	a.fillPath(path, fill)
-	a.strokePath(path, stroke, e.Style.Width, a.dashes(e.Style.Dash), e.Style.RoundCap)
+	a.strokePath(path, stroke, a.strokeWidth(&e.Style), a.dashes(e.Style.Dash), e.Style.RoundCap)
 }
 
 func (v diagramViewport) vectorPath(cmds []scene.PathCmd) *mygo.Path {
@@ -208,7 +209,7 @@ func (a diagramPainter) drawShape(e scene.Element) {
 		return
 	}
 	a.fillPath(path, a.fillColor(e.Kind, e.Style, "surface"))
-	a.strokePath(path, a.color(e.Style.Stroke, "border"), e.Style.Width, a.dashes(e.Style.Dash), false)
+	a.strokePath(path, a.color(e.Style.Stroke, "border"), a.strokeWidth(&e.Style), a.dashes(e.Style.Dash), false)
 }
 
 func (v diagramViewport) shapePath(e scene.Element, tokens *token.Theme) *mygo.Path {
@@ -226,15 +227,15 @@ func (v diagramViewport) shapePath(e scene.Element, tokens *token.Theme) *mygo.P
 	return path
 }
 
-func (a diagramPainter) fillPath(path *mygo.Path, color mygo.Color) {
+func (a diagramPainter) fillPath(path *mygo.Path, color s.Color) {
 	if color.A != 0 {
 		// MyGo's default fill rule is nonzero, including concave and ring polygons.
 		a.p.FillPath(path, color)
 	}
 }
 
-func (a diagramPainter) strokePath(path *mygo.Path, color mygo.Color, width float64, dash []float32, roundCap bool) {
-	if width := a.strokeWidth(width); color.A != 0 && width > 0 {
+func (a diagramPainter) strokePath(path *mygo.Path, color s.Color, width float32, dash []float32, roundCap bool) {
+	if color.A != 0 && width > 0 {
 		capStyle, joinStyle := mygo.ButtCap, mygo.MiterJoin
 		if roundCap {
 			capStyle, joinStyle = mygo.RoundCap, mygo.RoundJoin
@@ -244,7 +245,8 @@ func (a diagramPainter) strokePath(path *mygo.Path, color mygo.Color, width floa
 	}
 }
 
-func (v diagramViewport) strokeWidth(width float64) float32 {
+func (v diagramViewport) strokeWidth(pen *scene.Style) float32 {
+	width := pen.Width
 	if positiveSize(width) == 0 {
 		width = 1
 	}
@@ -287,11 +289,11 @@ func position(origin float32, offset float64) float32 {
 	return origin
 }
 
-func (a diagramPainter) color(paint, fallback string) mygo.Color {
+func (a diagramPainter) color(paint, fallback string) s.Color {
 	return diagramColor(a.tokens, paint, fallback)
 }
 
-func (a diagramPainter) fillColor(kind string, style scene.Style, fallback string) mygo.Color {
+func (a diagramPainter) fillColor(kind string, style scene.Style, fallback string) s.Color {
 	fill := a.color(style.FillPaint(kind, a.tokens, fallback), fallback)
 	if opacity := style.FillOpacity(); opacity < 1 && fill.A != 0 {
 		fill = fill.Alpha(float32(opacity))
@@ -299,10 +301,10 @@ func (a diagramPainter) fillColor(kind string, style scene.Style, fallback strin
 	return fill
 }
 
-func diagramColor(tokens *token.Theme, paint, fallback string) mygo.Color {
+func diagramColor(tokens *token.Theme, paint, fallback string) s.Color {
 	color := scene.PaintColor(tokens, paint, fallback)
 	if color == (token.Color{}) {
-		return mygo.Color{}
+		return s.Transparent
 	}
 	return theme.Color(color)
 }

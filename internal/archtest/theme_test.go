@@ -3,6 +3,7 @@ package archtest
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -12,14 +13,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/imuxin/pele-go/token/preset"
 )
 
 type themeChecker struct {
-	fset      *token.FileSet
-	imports   types.Importer
-	forbidden map[types.Object]string
-	mode      types.Type
+	fset       *token.FileSet
+	imports    types.Importer
+	forbidden  map[types.Object]string
+	mode       types.Type
+	identities map[string]bool
 }
 
 type themeUse struct {
@@ -38,6 +43,12 @@ func newThemeChecker(t *testing.T, module string, pkgs map[string]goPackage) the
 		return nil, fmt.Errorf("go list did not report export data for %s", path)
 	})
 	checker := themeChecker{fset: fset, imports: imports, forbidden: make(map[types.Object]string)}
+	checker.identities = map[string]bool{"light": true, "dark": true}
+	for _, t := range preset.All() {
+		for _, value := range []string{t.Name, t.ID, t.Group} {
+			checker.identities[strings.ToLower(value)] = true
+		}
+	}
 	for _, tc := range []struct {
 		path   string
 		fields []string
@@ -116,7 +127,7 @@ func (c themeChecker) check(t *testing.T, path string, files []*ast.File) []them
 	}
 	checkCondition := func(cond ast.Expr) {
 		if match := c.appearanceIn(cond, info); match != nil {
-			report(match, c.mode.String())
+			report(match, "theme identity in a condition")
 		}
 	}
 	for _, file := range files {
@@ -170,7 +181,21 @@ func (c themeChecker) appearanceIn(cond ast.Expr, info *types.Info) ast.Expr {
 			return true
 		}
 		value := info.Types[expr]
-		if !value.IsValue() || value.Value != nil || !types.Identical(value.Type, c.mode) {
+		if !value.IsValue() {
+			return true
+		}
+		if value.Value != nil && value.Value.Kind() == constant.String && c.identities[strings.ToLower(constant.StringVal(value.Value))] {
+			match = expr
+			return false
+		}
+		if id, ok := expr.(*ast.Ident); ok && types.Identical(value.Type, types.Typ[types.Bool]) {
+			switch strings.ToLower(id.Name) {
+			case "dark", "light", "isdark", "islight", "darkmode", "lightmode":
+				match = id
+				return false
+			}
+		}
+		if value.Value != nil || !types.Identical(value.Type, c.mode) {
 			return true
 		}
 		if selector, ok := expr.(*ast.SelectorExpr); ok {
@@ -198,7 +223,9 @@ type nested struct { *native }
 type record struct { ID, Name, Group, Mode string; Dark bool }
 func check(th embedded, n nested, ctx *paint.Context, mode look.Mode, unrelated record, dark bool) {
 	_, _, _, _, _ = unrelated.ID, unrelated.Name, unrelated.Group, unrelated.Mode, unrelated.Dark
-	if dark || unrelated.Dark || unrelated.Name == "light" {}
+	if unrelated.Dark || unrelated.Name == "data" {}
+ if dark {}
+ if unrelated.Name == "agy-dark" {}
 	_ = th.ID
 	_ = th.Name
 	_ = th.Group
@@ -219,7 +246,7 @@ func check(th embedded, n nested, ctx *paint.Context, mode look.Mode, unrelated 
 	for _, use := range checker.check(t, module+"/internal/archtest/fixture", []*ast.File{file}) {
 		expressions = append(expressions, use.expr)
 	}
-	want := []string{"th.ID", "th.Name", "th.Group", "th.Mode", "n.Dark", "ctx.Theme().Dark", "ModeDark", "mode", "mode"}
+	want := []string{"dark", `"agy-dark"`, "th.ID", "th.Name", "th.Group", "th.Mode", "n.Dark", "ctx.Theme().Dark", "ModeDark", "mode", "mode", `"light"`}
 	if !slices.Equal(expressions, want) {
 		t.Errorf("theme identity fixture reported %v, want %v", expressions, want)
 	}

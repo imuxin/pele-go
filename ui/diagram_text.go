@@ -5,9 +5,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go/scene"
 )
@@ -17,15 +19,17 @@ const defaultFontSize = 16
 // This pattern matches the entities accepted by the scene SVG renderer.
 const labelEntity = `(?:&#[xX][0-9A-Fa-f]+|[&]?#(?:[0-9]+|[A-Za-z][A-Za-z0-9]*)|&[A-Za-z][A-Za-z0-9]*);`
 
+var labelEntities = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(labelEntity) })
+
 type textShapeKey struct {
 	text string
 	size float32
 }
 
 type labelShaper struct {
-	font   mygo.Font
-	entity *regexp.Regexp
-	shaped map[textShapeKey]*mygo.TextLayout
+	font    string
+	context *mygo.Context
+	shaped  map[textShapeKey]*mygo.TextLayout
 }
 
 type labelLine struct {
@@ -33,17 +37,17 @@ type labelLine struct {
 	left, top float32
 }
 
-func newLabelShaper(font mygo.Font) *labelShaper {
+func newLabelShaper(font string) *labelShaper {
 	return &labelShaper{
-		font:   font,
-		entity: regexp.MustCompile(labelEntity),
-		shaped: make(map[textShapeKey]*mygo.TextLayout),
+		font:    font,
+		context: mygo.Current(),
+		shaped:  make(map[textShapeKey]*mygo.TextLayout),
 	}
 }
 
 // measure receives one decoded line from scene.Options.Measure.
 func (s *labelShaper) measure(text string, size float64) float64 {
-	w, _ := s.shape(inlineText(text), float32(fontSize(size))).Size()
+	w := s.shape(inlineText(text), float32(fontSize(size))).Width
 	return float64(w)
 }
 
@@ -63,11 +67,11 @@ func (s *labelShaper) lines(element scene.Element) []labelLine {
 			continue
 		}
 		layout := s.shape(text, float32(size))
-		if metrics := layout.Lines(); len(metrics) > 0 {
+		if metrics := layout.Lines; len(metrics) > 0 {
 			line := metrics[0]
 			lines = append(lines, labelLine{
 				layout: layout,
-				left:   -line.Rect.X - anchor*line.Rect.W,
+				left:   -line.X - anchor*line.Width,
 				top:    float32(float64(i)*lineHeight) - line.Baseline,
 			})
 		}
@@ -80,9 +84,7 @@ func (s *labelShaper) shape(text string, size float32) *mygo.TextLayout {
 	if shaped := s.shaped[key]; shaped != nil {
 		return shaped
 	}
-	font := s.font
-	font.Size = size
-	shaped := mygo.ShapeText(text, font, 0)
+	shaped := s.context.ShapeText(text, style.Of(style.Font(s.font), style.FontSize(size)), 0)
 	s.shaped[key] = shaped
 	return shaped
 }
@@ -95,7 +97,7 @@ func fontSize(value float64) float64 {
 }
 
 func (s *labelShaper) decode(text string) string {
-	return s.entity.ReplaceAllStringFunc(text, decodeLabelEntity)
+	return labelEntities().ReplaceAllStringFunc(text, decodeLabelEntity)
 }
 
 func (s *labelShaper) plain(element scene.Element) string {

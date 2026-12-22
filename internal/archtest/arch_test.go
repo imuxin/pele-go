@@ -140,19 +140,20 @@ func relativePath(module, path string) string {
 type layer string
 
 const (
-	core     layer = "core"
-	cli      layer = "CLI"
-	diagram  layer = "diagram"
-	graph    layer = "graph"
-	syntax   layer = "syntax"
-	scene    layer = "scene"
-	tokens   layer = "token"
-	presets  layer = "preset"
-	bridge   layer = "theme bridge"
-	raster   layer = "raster"
-	sharedUI layer = "shared UI"
-	app      layer = "application"
-	tests    layer = "test gate"
+	core        layer = "core"
+	cli         layer = "CLI"
+	diagram     layer = "diagram"
+	graph       layer = "graph"
+	syntax      layer = "syntax"
+	scene       layer = "scene"
+	tokens      layer = "token"
+	presets     layer = "preset"
+	bridge      layer = "theme bridge"
+	raster      layer = "raster"
+	sharedUI    layer = "shared UI"
+	app         layer = "application"
+	testSupport layer = "UI test support"
+	tests       layer = "test gate"
 )
 
 type boundary struct {
@@ -197,6 +198,8 @@ func boundaryOf(path string) boundary {
 			return boundary{graph, "internal/graph"}
 		case "syntax":
 			return boundary{syntax, "internal/syntax"}
+		case "uitest":
+			return boundary{testSupport, "internal/uitest"}
 		case "archtest", "compat":
 			return boundary{tests, "internal/" + child}
 		}
@@ -309,6 +312,8 @@ func TestImportDirections(t *testing.T) {
 		{"theme", "token/preset", true},
 		{"theme", "scene", false},
 		{"ui", "theme", true},
+		{"ui", "internal/uitest", false},
+		{"examples/gallery", "internal/uitest", false},
 		{"raster", "scene", true},
 		{"raster", "ui", false},
 		{".", "raster", false},

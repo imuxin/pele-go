@@ -4,11 +4,9 @@ package ui
 import (
 	"errors"
 	"math"
-	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
 	"github.com/imuxin/pele-go/scene"
@@ -34,7 +32,7 @@ type DiagramProps struct {
 	// can already have fewer resources if its layout used a stricter policy.
 	Resources scene.ResourcePolicy
 	// ResolveImage receives a permitted source and returns a prepared bitmap
-	// or SVG. It runs during build, which may repeat. A nil callback or an
+	// or SVG. It can read signals to follow a changing image. A nil callback or an
 	// unavailable image shows a placeholder.
 	ResolveImage func(string) mygo.ImageSource
 	// OnLink handles activation of a permitted hyperlink. Nil displays static
@@ -42,185 +40,148 @@ type DiagramProps struct {
 	OnLink func(pele.LinkInfo)
 }
 
-// Diagram draws a parsed diagram using the first optional DiagramProps and
-// the active subtree's theme. A nil parsed diagram shows an empty status.
-// A layout error shows an alert with the diagnostic. The element retains
-// its layout between builds. To key it, pass c.Key(key) as the context.
-func Diagram(c *mygo.Context, parsed *pele.Diagram, props ...DiagramProps) mygo.Element {
-	if !c.Valid() {
-		return mygo.Element{}
-	}
+// Diagram mounts a parsed diagram. A nil diagram renders an empty status.
+// Use DiagramFunc for live source, resources or layout hints.
+func Diagram(parsed *pele.Diagram, props ...DiagramProps) mygo.Element {
 	var options DiagramProps
 	if len(props) > 0 {
 		options = props[0]
 	}
-	options.Width = positiveSize(float64(options.Width))
-	options.Height = positiveSize(float64(options.Height))
-	tokens := theme.From(c)
-	element := mygo.Box(c)
-	state := mygo.Local(element, diagramStateKey{}, func() diagramState { return diagramState{} })
-	if parsed == nil {
-		*state = diagramState{}
-		return diagramMessage(c, element, options, tokens, nil)
-	}
+	return DiagramFunc(func() (*pele.Diagram, DiagramProps) { return parsed, options })
+}
 
-	key := diagramLayoutKey{
-		drawing: options.Drawing,
-		font:    mygo.Font{Family: tokens.Metrics.Font, Lang: c.Locale()},
-	}
-	if key.drawing == nil {
-		key.parsed = parsed
-		key.diagram = tokens.Diagram.Normalized()
-		if positiveSize(options.LayoutWidth) > 0 {
-			key.maxWidth = options.LayoutWidth
-		}
-	}
-	state.update(key, options.Resources)
-	if state.err != nil {
-		return diagramMessage(c, element, options, tokens, state.err)
-	}
+// DiagramFunc reads the diagram and options in a tracked memo. Resizing,
+// recoloring and replacing callbacks preserve the prepared scene. Pass new
+// immutable diagram and Drawing pointers when their contents change.
+func DiagramFunc(read func() (*pele.Diagram, DiagramProps)) mygo.Element {
+	return mountDiagram(read).element
+}
 
-	drawing := state.drawing
-	width, height := drawing.viewportSize(options.Width, options.Height)
-	if width == 0 || height == 0 {
-		return diagramMessage(c, element, options, tokens, errors.New("diagram viewport does not have usable dimensions"))
-	}
-	tokens = drawing.resolveTheme(tokens)
-	label := preferText(options.Label, preferText(drawing.title, defaultDiagramLabel(parsed.Type())))
-	description := preferText(options.Description, preferText(drawing.description, drawing.summary))
-	element = element.Size(width, height).Label(label).Description(description)
-	images := drawing.resolveImages(options.Resources, options.ResolveImage)
-	if options.OnLink != nil {
-		links := drawing.resolveLinks(options.Resources, images, tokens)
-		if len(links) != 0 {
-			return drawing.interactiveView(c, element, tokens, images, links, options.OnLink)
+type diagramView struct {
+	element mygo.Element
+	frame   *mygo.Memo[*diagramFrame]
+}
+
+type diagramInput struct {
+	parsed *pele.Diagram
+	DiagramProps
+}
+
+type diagramFrame struct {
+	drawing                     *diagramDrawing
+	tokens                      *token.Theme
+	images                      map[int]mygo.ImageSource
+	links                       []diagramLink
+	onLink                      func(pele.LinkInfo)
+	width, height               float32
+	label, description, message string
+	role                        mygo.AccessRole
+}
+
+func mountDiagram(read func() (*pele.Diagram, DiagramProps)) *diagramView {
+	getTheme := theme.Bound()
+	input := mygo.NewMemo(func() *diagramInput {
+		var in diagramInput
+		if read != nil {
+			in.parsed, in.DiagramProps = read()
 		}
-	}
-	return element.Role(mygo.RoleImage).Draw(func(p *mygo.Painter, bounds mygo.Rect) {
-		drawing.paint(p, drawing.viewport(bounds), tokens, images)
+		in.Width = positiveSize(float64(in.Width))
+		in.Height = positiveSize(float64(in.Height))
+		return &in
 	})
-}
-
-type diagramStateKey struct{}
-
-type diagramLayoutKey struct {
-	parsed   *pele.Diagram
-	drawing  *scene.Drawing
-	maxWidth float64
-	font     mygo.Font
-	diagram  token.DiagramStyle
-}
-
-type diagramState struct {
-	key       diagramLayoutKey
-	resources scene.ResourcePolicy
-	drawing   diagramDrawing
-	err       error
-}
-
-func (s *diagramState) update(key diagramLayoutKey, resources scene.ResourcePolicy) {
-	// A precomputed drawing only needs resource filtering at presentation.
-	// LinkRel is an SVG attribute and has no effect on native layout.
-	if key.drawing != nil {
-		resources = scene.ResourcePolicy{}
-	}
-	resources.LinkRel = nil
-	if s.key == key && sameLayoutResources(s.resources, resources) {
-		return
-	}
-	resources.LinkSchemes = slices.Clone(resources.LinkSchemes)
-	resources.ImageSchemes = slices.Clone(resources.ImageSchemes)
-	*s = layoutDiagram(key, resources)
-}
-
-func sameLayoutResources(a, b scene.ResourcePolicy) bool {
-	return a.DisableLinks == b.DisableLinks && a.DisableImages == b.DisableImages &&
-		(a.LinkSchemes == nil) == (b.LinkSchemes == nil) && slices.Equal(a.LinkSchemes, b.LinkSchemes) &&
-		(a.ImageSchemes == nil) == (b.ImageSchemes == nil) && slices.Equal(a.ImageSchemes, b.ImageSchemes)
-}
-
-func layoutDiagram(key diagramLayoutKey, resources scene.ResourcePolicy) diagramState {
-	state := diagramState{key: key, resources: resources}
-	labels := newLabelShaper(key.font)
-	var drawing scene.Drawing
-	if key.drawing != nil {
-		drawing = *key.drawing
-	} else {
-		drawing, state.err = key.parsed.Layout(pele.Options{
-			MaxWidth:  key.maxWidth,
-			Measurer:  labels.measure,
-			Resources: resources,
-			Theme:     &token.Theme{Diagram: key.diagram},
+	layout := preparedLayout(input, getTheme)
+	images := mygo.NewMemoFunc(func() map[int]mygo.ImageSource {
+		state := layout.Get()
+		if state == nil || state.err != nil {
+			return nil
+		}
+		in := input.Get()
+		return state.drawing.resolveImages(in.Resources, in.ResolveImage)
+	}, nil)
+	frame := mygo.NewMemo(func() *diagramFrame {
+		return prepareFrame(input.Get(), layout.Get(), getTheme(), images.Get())
+	})
+	el := mygo.Box().BaseStyle(style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
+	v := &diagramView{element: el, frame: frame}
+	el.Style(style.Width(func() style.Length { return dimension(frame.Get().width) }),
+		style.Height(func() style.Length { return dimension(frame.Get().height) })).
+		Label(func() string { return frame.Get().label }).
+		Description(func() string { return frame.Get().description })
+	mygo.Watch(frame.Get, func(f, _ *diagramFrame) {
+		el.Role(f.role)
+		if f.role == mygo.RoleGroup {
+			el.RoleDescription("diagram")
+		} else {
+			el.RoleDescription("")
+		}
+		el.Repaint()
+	})
+	el.Draw(func(p *mygo.Painter, box mygo.Rect) {
+		f := frame.Peek()
+		if d := f.drawing; d != nil {
+			d.paint(p, d.viewport(box), f.tokens, f.images)
+		}
+	}).Children(func() {
+		mygo.Show(func() bool { return frame.Get().message != "" }, func() {
+			mygo.Text(func() string { return frame.Get().message }).AccessHidden(true).Style(style.TextColor(func() style.Color {
+				f := frame.Get()
+				if f.role == mygo.RoleAlert {
+					return theme.Color(f.tokens.Colors.Critical)
+				}
+				return theme.Color(f.tokens.Colors.Muted)
+			}))
 		})
-		if state.err != nil {
-			return state
-		}
-	}
-	if positiveSize(drawing.Width) == 0 || positiveSize(drawing.Height) == 0 {
-		state.err = errors.New("diagram drawing does not have usable dimensions")
-		return state
-	}
-	title := labels.decode(drawing.Title)
-	description := labels.decode(drawing.Description)
-	var summary string
-	if strings.TrimSpace(description) == "" {
-		summary = diagramSummary(title, labels, drawing.Elements)
-	}
-	state.drawing = diagramDrawing{
-		width:       drawing.Width,
-		height:      drawing.Height,
-		title:       title,
-		description: description,
-		summary:     summary,
-		series:      drawing.Series,
-		elements:    make([]diagramElement, 0, len(drawing.Elements)),
-	}
-	for i, element := range drawing.Elements {
-		item := diagramElement{Element: element}
-		if element.Kind == "text" {
-			item.lines = labels.lines(element)
-		}
-		if element.Kind == "image" && element.Source != "" {
-			state.drawing.images = append(state.drawing.images, i)
-		}
-		if element.Style.Href != "" {
-			label := labels.decode(preferText(element.Style.Tooltip, element.Text))
-			state.drawing.links = append(state.drawing.links, diagramLinkSource{index: i, label: label})
-		}
-		state.drawing.elements = append(state.drawing.elements, item)
-	}
-	return state
-}
-
-func diagramMessage(c *mygo.Context, element mygo.Element, options DiagramProps, tokens *token.Theme, err error) mygo.Element {
-	label, message := "No diagram", "No diagram"
-	role, color := mygo.RoleStatus, tokens.Colors.Muted
-	if err != nil {
-		label, message = "Diagram unavailable", err.Error()
-		role, color = mygo.RoleAlert, tokens.Colors.Critical
-	}
-	label = preferText(options.Label, label)
-	description := strings.TrimSpace(options.Description)
-	if description == "" && message != label {
-		description = message
-	}
-	element.Role(role).Label(label).Description(description)
-	if options.Width > 0 {
-		element.Width(options.Width)
-	}
-	if options.Height > 0 {
-		element.Height(options.Height)
-	}
-	return element.AlignItems(mygo.Center).Justify(mygo.Center).Clip().Children(func() {
-		mygo.Text(c, message).TextColor(theme.Color(color)).AccessHidden(true)
+		mygo.Show(func() bool { return len(frame.Get().links) > 0 }, v.mountLinks)
 	})
+	return v
 }
 
-func preferText(text, fallback string) string {
-	if text = strings.TrimSpace(text); text != "" {
-		return text
+func dimension(x float32) style.Length {
+	if x <= 0 {
+		return style.Auto
 	}
-	return strings.TrimSpace(fallback)
+	return style.Px(x)
+}
+
+func prepareFrame(in *diagramInput, state *diagramState, t *token.Theme, images map[int]mygo.ImageSource) *diagramFrame {
+	f := &diagramFrame{tokens: t, width: in.Width, height: in.Height}
+	if state == nil {
+		return f.status(in, nil)
+	}
+	if state.err != nil {
+		return f.status(in, state.err)
+	}
+	d := &state.drawing
+	f.width, f.height = d.viewportSize(in.Width, in.Height)
+	if f.width == 0 || f.height == 0 {
+		return f.status(in, errors.New("diagram viewport does not have usable dimensions"))
+	}
+	f.drawing, f.images, f.onLink = d, images, in.OnLink
+	f.tokens = d.resolveTheme(t)
+	f.label = preferText(in.Label, preferText(d.title, defaultDiagramLabel(in.parsed.Type())))
+	f.description = preferText(in.Description, preferText(d.description, d.summary))
+	f.role = mygo.RoleImage
+	if in.OnLink != nil {
+		f.links = d.resolveLinks(in.Resources, images, f.tokens)
+		if len(f.links) > 0 {
+			f.role = mygo.RoleGroup
+		}
+	}
+	return f
+}
+
+func (f *diagramFrame) status(in *diagramInput, err error) *diagramFrame {
+	f.role, f.label, f.message = mygo.RoleStatus, "No diagram", "No diagram"
+	if err != nil {
+		f.role, f.label, f.message = mygo.RoleAlert, "Diagram unavailable", err.Error()
+	}
+	f.label = preferText(in.Label, f.label)
+	f.description = strings.TrimSpace(in.Description)
+	if f.description == "" && f.message != f.label {
+		f.description = f.message
+	}
+	f.width, f.height = in.Width, in.Height
+	return f
 }
 
 // positiveSize also checks that a scene size can be used by MyGo's float32 API.
@@ -229,190 +190,4 @@ func positiveSize(value float64) float32 {
 		return float32(value)
 	}
 	return 0
-}
-
-const (
-	maxDiagramSummaryItems = 12
-	maxDiagramSummaryRunes = 240
-)
-
-func diagramSummary(title string, labels *labelShaper, elements []scene.Element) string {
-	titleKey := strings.ToLower(normalizeSpace(title))
-	seen := make(map[string]struct{})
-	var b strings.Builder
-	var items, totalRunes int
-	var truncated bool
-	for _, element := range elements {
-		if element.Kind != "text" {
-			continue
-		}
-		phrase := labels.plain(element)
-		if !hasReadableContent(phrase) {
-			continue
-		}
-		key := strings.ToLower(phrase)
-		if key == titleKey {
-			continue
-		}
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		if items >= maxDiagramSummaryItems {
-			truncated = true
-			break
-		}
-		sep := ""
-		if items > 0 {
-			sep = "; "
-		}
-		phraseRunes := utf8.RuneCountInString(phrase)
-		if totalRunes+len(sep)+phraseRunes > maxDiagramSummaryRunes {
-			if items == 0 {
-				b.WriteString(truncateRunes(phrase, maxDiagramSummaryRunes-1))
-				b.WriteRune('…')
-				return b.String()
-			}
-			truncated = true
-			break
-		}
-		b.WriteString(sep)
-		b.WriteString(phrase)
-		totalRunes += len(sep) + phraseRunes
-		items++
-	}
-	if truncated && items > 0 {
-		if totalRunes < maxDiagramSummaryRunes {
-			b.WriteRune('…')
-		} else {
-			return truncateRunes(b.String(), maxDiagramSummaryRunes-1) + "…"
-		}
-	}
-	return b.String()
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	var count int
-	for i := range s {
-		if count == maxRunes {
-			return strings.TrimRightFunc(s[:i], unicode.IsSpace)
-		}
-		count++
-	}
-	return s
-}
-
-func defaultDiagramLabel(kind string) string {
-	switch strings.TrimSpace(kind) {
-	case "":
-		return "Diagram"
-	case "agentflow":
-		return "Agent flow diagram"
-	case "architecture":
-		return "Architecture diagram"
-	case "block":
-		return "Block diagram"
-	case "c4":
-		return "C4 diagram"
-	case "class":
-		return "Class diagram"
-	case "cynefin":
-		return "Cynefin diagram"
-	case "er":
-		return "Entity relationship diagram"
-	case "eventmodeling":
-		return "Event modeling diagram"
-	case "flowchart":
-		return "Flowchart diagram"
-	case "gantt":
-		return "Gantt chart"
-	case "gitGraph":
-		return "Git graph"
-	case "info":
-		return "Info diagram"
-	case "ishikawa":
-		return "Ishikawa diagram"
-	case "journey":
-		return "User journey diagram"
-	case "kanban":
-		return "Kanban diagram"
-	case "mindmap":
-		return "Mind map"
-	case "packet":
-		return "Packet diagram"
-	case "pie":
-		return "Pie chart"
-	case "quadrantChart":
-		return "Quadrant chart"
-	case "radar":
-		return "Radar chart"
-	case "railroad":
-		return "Railroad diagram"
-	case "requirement":
-		return "Requirement diagram"
-	case "sankey":
-		return "Sankey diagram"
-	case "sequence":
-		return "Sequence diagram"
-	case "state":
-		return "State diagram"
-	case "swimlane":
-		return "Swimlane diagram"
-	case "timeline":
-		return "Timeline diagram"
-	case "treemap":
-		return "Treemap diagram"
-	case "treeView":
-		return "Tree view diagram"
-	case "usecase":
-		return "Use case diagram"
-	case "venn":
-		return "Venn diagram"
-	case "wardley":
-		return "Wardley map"
-	case "xychart":
-		return "XY chart"
-	default:
-		return formatDiagramKind(kind)
-	}
-}
-
-func formatDiagramKind(kind string) string {
-	var words []string
-	var word []rune
-	flush := func() {
-		if len(word) > 0 {
-			words = append(words, strings.ToLower(string(word)))
-			word = word[:0]
-		}
-	}
-	var prev rune
-	for _, r := range kind {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush()
-			prev = 0
-			continue
-		}
-		if len(word) > 0 && unicode.IsLower(prev) && unicode.IsUpper(r) {
-			flush()
-		}
-		word = append(word, r)
-		prev = r
-	}
-	flush()
-	if len(words) == 0 {
-		return "Diagram"
-	}
-	runes := []rune(words[0])
-	runes[0] = unicode.ToUpper(runes[0])
-	words[0] = string(runes)
-	switch words[len(words)-1] {
-	case "diagram", "chart", "map", "graph":
-	default:
-		words = append(words, "diagram")
-	}
-	return strings.Join(words, " ")
 }

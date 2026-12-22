@@ -8,8 +8,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
+	"github.com/imuxin/pele-go/internal/uitest"
 	"github.com/imuxin/pele-go/scene"
 	"github.com/imuxin/pele-go/theme"
 	"github.com/imuxin/pele-go/token"
@@ -33,11 +35,11 @@ accDescr {
 	left.Colors.Series[1] = token.RGB(170, 50, 30)
 	right.Colors.Series[0] = token.RGB(130, 60, 185)
 	right.Colors.Series[1] = token.RGB(10, 125, 45)
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		mygo.Row(c).Gap(18).Padding(8).AlignItems(mygo.Start).Children(func() {
-			theme.Scoped(c, left).Padding(6).Children(func() { Diagram(c, parsed) })
-			theme.Scoped(c, right).Padding(6).Children(func() {
-				Diagram(c, parsed, DiagramProps{Drawing: &drawing, Width: 128, Label: "Compact sales", Description: "Two equal slices"})
+	tt := uitest.New(t, func() {
+		mygo.Row().Style(s.Gap(18), s.Padding(8), s.Align(s.Start)).Children(func() {
+			theme.Scoped(left).Style(s.Padding(6)).Children(func() { Diagram(parsed) })
+			theme.Scoped(right).Style(s.Padding(6)).Children(func() {
+				Diagram(parsed, DiagramProps{Drawing: &drawing, Width: 128, Label: "Compact sales", Description: "Two equal slices"})
 			})
 		})
 	}, 460, 340)
@@ -72,31 +74,32 @@ func TestDiagramRebuildAndLayoutReuse(t *testing.T) {
 	badDrawing := scene.Drawing{Width: math.NaN(), Height: 80}
 	tokens := token.Default().Clone()
 	tokens.Colors.Background = token.RGB(239, 244, 247)
-	var step int
-	var elements []diagramElement
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		if mygo.ButtonBase(c).Size(90, 26).Label("Next").Clicked() {
-			step++
-		}
-		var parsed *pele.Diagram
-		var props DiagramProps
-		switch step {
-		case 1:
-			parsed = invalid
-		case 2:
-			parsed = pie
-		case 3:
-			parsed, props.Height = pie, 180
-		case 4:
-			parsed, props.LayoutWidth = pie, 180
-		case 5:
-			parsed = info
-		case 6:
-			parsed, props.Drawing = info, &badDrawing
-		}
-		e := Diagram(c.Key("drawing"), parsed, props)
-		elements = mygo.Local(e, diagramStateKey{}, func() diagramState { return diagramState{} }).drawing.elements
+	step := mygo.NewSignal(0)
+	var mounted *diagramView
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		mygo.ButtonBase().Style(s.Width(90), s.Height(26)).Label("Next").OnClick(func() {
+			step.Set(step.Peek() + 1)
+		})
+		mounted = mountDiagram(func() (*pele.Diagram, DiagramProps) {
+			var parsed *pele.Diagram
+			var props DiagramProps
+			switch step.Get() {
+			case 1:
+				parsed = invalid
+			case 2:
+				parsed = pie
+			case 3:
+				parsed, props.Height = pie, 180
+			case 4:
+				parsed, props.LayoutWidth = pie, 180
+			case 5:
+				parsed = info
+			case 6:
+				parsed, props.Drawing = info, &badDrawing
+			}
+			return parsed, props
+		})
 	}, 450, 520)
 	advance := func() {
 		t.Helper()
@@ -105,9 +108,6 @@ func TestDiagramRebuildAndLayoutReuse(t *testing.T) {
 		}
 	}
 
-	if Diagram(nil, nil).Valid() {
-		t.Fatal("invalid context returned a live element")
-	}
 	diagramAccess(t, tt, mygo.RoleStatus, "No diagram")
 	if !tt.HasText("No diagram") {
 		t.Fatal("empty state is missing visible text")
@@ -120,21 +120,21 @@ func TestDiagramRebuildAndLayoutReuse(t *testing.T) {
 
 	advance()
 	full := diagramAccess(t, tt, mygo.RoleImage, "Distribution").Bounds
-	initialElements := elements
+	initialElements := mounted.frame.Peek().drawing.elements
 	advance()
 	resized := diagramAccess(t, tt, mygo.RoleImage, "Distribution").Bounds
-	if resized.H != 180 || math.Abs(float64(resized.W/resized.H-full.W/full.H)) > .01 || &elements[0] != &initialElements[0] {
+	if resized.H != 180 || math.Abs(float64(resized.W/resized.H-full.W/full.H)) > .01 || &mounted.frame.Peek().drawing.elements[0] != &initialElements[0] {
 		t.Fatalf("one-axis sizing or layout reuse failed: full %v, resized %v", full, resized)
 	}
 	advance()
 	compact := diagramAccess(t, tt, mygo.RoleImage, "Distribution").Bounds
-	if compact.W >= full.W || &elements[0] == &initialElements[0] {
+	if compact.W >= full.W || &mounted.frame.Peek().drawing.elements[0] == &initialElements[0] {
 		t.Fatalf("layout width did not rebuild the geometry: full %v, compact %v", full, compact)
 	}
 
 	advance()
 	version := diagramAccess(t, tt, mygo.RoleImage, "Engine version")
-	if _, ok := tt.Access("Distribution"); ok || version.Description != "Current Pele version" {
+	if _, ok := tt.AccessNamed("Distribution"); ok || version.Description != "Current Pele version" {
 		t.Fatalf("old diagram semantics survived replacement: %+v", version)
 	}
 	r := version.Bounds
@@ -167,10 +167,10 @@ func TestDiagramPaintsSceneGeometry(t *testing.T) {
 	tokens.Colors.Line = token.RGB(18, 71, 145)
 	tokens.Colors.Accent = token.RGB(175, 60, 103)
 	parsed := parseDiagram(t, "info")
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		mygo.Column(c).Padding(17, 0, 0, 13).Background(theme.Color(tokens.Colors.SurfaceAlt)).Size(275, 250).Children(func() {
-			Diagram(c, parsed, DiagramProps{Drawing: &drawing, Width: 240, Height: 220})
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		mygo.Column().Style(s.Padding(17, 0, 0, 13), s.Background(theme.Color(tokens.Colors.SurfaceAlt)), s.Width(275), s.Height(250)).Children(func() {
+			Diagram(parsed, DiagramProps{Drawing: &drawing, Width: 240, Height: 220})
 		})
 	}, 275, 250)
 	bounds := diagramAccess(t, tt, mygo.RoleImage, "Shapes").Bounds
@@ -218,9 +218,9 @@ func TestDiagramPaintsBaselinesAndAnchors(t *testing.T) {
 	drawing.Label(239, 124, "HH", 18, "end", scene.Style{})
 	parsed := parseDiagram(t, "info")
 	tokens := token.Default().Clone()
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		Diagram(c, parsed, DiagramProps{Drawing: &drawing})
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		Diagram(parsed, DiagramProps{Drawing: &drawing})
 	}, 265, 150)
 	diagramAccess(t, tt, mygo.RoleImage, "Info diagram")
 	img, bg := tt.Image(), rgba(tokens.Colors.Background)
@@ -261,9 +261,9 @@ func TestDiagramSeriesTransparencyAndInkAgainst(t *testing.T) {
 	origSeries0 := tokens.Colors.Series[0]
 	origSeries1 := tokens.Colors.Series[1]
 	parsed := parseDiagram(t, "info")
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		Diagram(c, parsed, DiagramProps{Drawing: &drawing})
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		Diagram(parsed, DiagramProps{Drawing: &drawing})
 	}, 224, 124)
 	if tokens.Colors.Series[0] != origSeries0 || tokens.Colors.Series[1] != origSeries1 {
 		t.Fatal("Diagram mutated caller theme")
@@ -300,15 +300,15 @@ func TestDiagramAccessibleDefaultsAndSummary(t *testing.T) {
 	}
 	untyped := new(pele.Diagram)
 
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		mygo.Column(c).Children(func() {
-			Diagram(c.Key("flow"), flow)
-			Diagram(c.Key("seq"), seq)
-			Diagram(c.Key("explicit-acc"), explicit)
-			Diagram(c.Key("explicit-props"), explicit, DiagramProps{Label: "Props title", Description: "Props description"})
-			Diagram(c.Key("untyped"), untyped, DiagramProps{Drawing: &longDrawing})
-			Diagram(c.Key("empty-props"), nil, DiagramProps{Label: "Empty title", Description: "Empty description"})
-			Diagram(c.Key("empty-label-only"), nil, DiagramProps{Label: "Empty label only"})
+	tt := uitest.New(t, func() {
+		mygo.Column().Children(func() {
+			Diagram(flow)
+			Diagram(seq)
+			Diagram(explicit)
+			Diagram(explicit, DiagramProps{Label: "Props title", Description: "Props description"})
+			Diagram(untyped, DiagramProps{Drawing: &longDrawing})
+			Diagram(nil, DiagramProps{Label: "Empty title", Description: "Empty description"})
+			Diagram(nil, DiagramProps{Label: "Empty label only"})
 		})
 	}, 400, 900)
 
@@ -384,9 +384,9 @@ func TestDiagramPathThemeRadiusAndStyleRelayout(t *testing.T) {
 	tokens := token.Default().Clone()
 	tokens.Colors.Background = token.RGB(255, 255, 255)
 	var clicks []pele.LinkInfo
-	ttPath := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		Diagram(c, parsed, DiagramProps{
+	ttPath := uitest.New(t, func() {
+		theme.Apply(tokens)
+		Diagram(parsed, DiagramProps{
 			Drawing: &pathDrawing,
 			OnLink:  func(info pele.LinkInfo) { clicks = append(clicks, info) },
 		})
@@ -401,11 +401,11 @@ func TestDiagramPathThemeRadiusAndStyleRelayout(t *testing.T) {
 	if got := img.RGBAAt(105, 80); got == bg || got == (color.RGBA{0x00, 0xaa, 0x00, 0xff}) {
 		t.Fatalf("translucent path fill = %v, want blended green", got)
 	}
-	ttPath.ClickAt(50, 50) // inside bounds, off the curve
+	ttPath.ClickAt(mygo.Point{X: 50, Y: 50}) // inside bounds, off the curve
 	if len(clicks) != 0 {
 		t.Fatalf("off-curve click triggered link: %+v", clicks)
 	}
-	ttPath.ClickAt(50, 22) // on the cubic Bézier curve
+	ttPath.ClickAt(mygo.Point{X: 50, Y: 22}) // on the cubic Bézier curve
 	if len(clicks) != 1 || clicks[0] != (pele.LinkInfo{ID: "arch", Href: "#arch"}) {
 		t.Fatalf("on-curve click = %+v, want #arch", clicks)
 	}
@@ -419,56 +419,47 @@ func TestDiagramPathThemeRadiusAndStyleRelayout(t *testing.T) {
 	radiusTheme := token.Default().Clone()
 	radiusTheme.Colors.Background = token.RGB(255, 255, 255)
 	radiusTheme.Diagram.Radius = 4
-	ttRect := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, radiusTheme)
-		Diagram(c, parsed, DiagramProps{Drawing: &rectDrawing})
+	ttRect := uitest.New(t, func() {
+		theme.Apply(radiusTheme)
+		Diagram(parsed, DiagramProps{Drawing: &rectDrawing})
 	}, 60, 60)
 	assertPixel(t, ttRect.Image(), "rounded corner outside radius=4", 10, 10, bg)
 	assertPixel(t, ttRect.Image(), "rect center", 30, 30, color.RGBA{0x22, 0x55, 0xcc, 0xff})
 
 	sharpTheme := radiusTheme.Clone()
 	sharpTheme.Diagram.Radius = 0
-	ttSharp := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, sharpTheme)
-		Diagram(c, parsed, DiagramProps{Drawing: &rectDrawing})
+	ttSharp := uitest.New(t, func() {
+		theme.Apply(sharpTheme)
+		Diagram(parsed, DiagramProps{Drawing: &rectDrawing})
 	}, 60, 60)
 	assertPixel(t, ttSharp.Image(), "sharp corner radius=0", 10, 10, color.RGBA{0x22, 0x55, 0xcc, 0xff})
 
 	// 3. Changing colors alone reuses layout; changing Diagram.EdgeStyle triggers re-layout.
-	var phase int
-	var elements []diagramElement
+	phase := mygo.NewSignal(0)
+	var mounted *diagramView
 	baseTheme := token.Default().Clone()
 	recolored := baseTheme.Clone()
 	recolored.Colors.Accent = token.RGB(200, 40, 40)
 	orthogonal := recolored.Clone()
 	orthogonal.Diagram.EdgeStyle = token.EdgeOrthogonal
-	ttStyle := mygo.NewTester(func(c *mygo.Context) {
-		active := baseTheme
-		switch phase {
-		case 1:
-			active = recolored
-		case 2:
-			active = orthogonal
-		}
-		theme.Apply(c, active)
-		if mygo.ButtonBase(c).Size(80, 24).Label("Step").Clicked() {
-			phase++
-		}
-		e := Diagram(c.Key("flow"), parsed)
-		elements = mygo.Local(e, diagramStateKey{}, func() diagramState { return diagramState{} }).drawing.elements
+	ttStyle := uitest.New(t, func() {
+		mygo.ButtonBase().Style(s.Width(80), s.Height(24)).Label("Step").OnClick(func() { phase.Set(phase.Peek() + 1) })
+		theme.ScopedFunc(func() *token.Theme { return []*token.Theme{baseTheme, recolored, orthogonal}[phase.Get()] }, func() {
+			mounted = mountDiagram(func() (*pele.Diagram, DiagramProps) { return parsed, DiagramProps{} })
+		})
 	}, 320, 320)
 
-	initial := elements
+	initial := mounted.frame.Peek().drawing.elements
 	if err := ttStyle.Click("Step"); err != nil {
 		t.Fatal(err)
 	}
-	if &elements[0] != &initial[0] {
+	if &mounted.frame.Peek().drawing.elements[0] != &initial[0] {
 		t.Fatal("color-only theme change triggered unexpected re-layout")
 	}
 	if err := ttStyle.Click("Step"); err != nil {
 		t.Fatal(err)
 	}
-	if &elements[0] == &initial[0] {
+	if &mounted.frame.Peek().drawing.elements[0] == &initial[0] {
 		t.Fatal("changing Diagram.EdgeStyle did not trigger re-layout")
 	}
 }
@@ -495,7 +486,7 @@ func parseDiagram(t *testing.T, source string, opts ...pele.Options) *pele.Diagr
 	return parsed
 }
 
-func diagramAccess(t *testing.T, tt *mygo.Tester, role mygo.Role, name string) mygo.AccessInfo {
+func diagramAccess(t *testing.T, tt *mygo.Tester, role mygo.AccessRole, name string) mygo.AccessInfo {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, name)
 	if !ok {
@@ -527,4 +518,45 @@ func inkBounds(img *image.RGBA, area image.Rectangle, background color.RGBA) ima
 		}
 	}
 	return ink
+}
+
+func TestRetainedDiagramBudget(t *testing.T) {
+	parsed := parseDiagram(t, "info")
+	drawing := &scene.Drawing{Width: 100, Height: 100, Title: "Canvas"}
+	drawing.Rect(16, 16, 68, 68, 0, scene.Style{Fill: "accent", Href: "#details", Tooltip: "Details"})
+	tint := token.Default().Clone()
+	tint.Colors.Accent = token.RGB(28, 66, 201)
+	local := mygo.NewSignal(tint)
+	var clicks int
+	tt := uitest.New(t, func() {
+		theme.ScopedFunc(local.Get, func() {
+			Diagram(parsed, DiagramProps{Drawing: drawing, OnLink: func(pele.LinkInfo) { clicks++ }})
+		})
+	}, 140, 140)
+	assertPixel(t, tt.Image(), "initial tint", 50, 50, rgba(tint.Colors.Accent))
+	before := tt.Stats()
+	tt.MoveTo(mygo.Point{X: 50, Y: 50})
+	tt.ClickAt(mygo.Point{X: 50, Y: 50})
+	if after := tt.Stats(); after.Made != before.Made || after.Bindings != before.Bindings || after.Shaped != before.Shaped || after.Measured != before.Measured {
+		t.Fatalf("link activation did extra work: %+v -> %+v", before, after)
+	}
+	if clicks != 1 {
+		t.Fatal("link did not activate")
+	}
+	next := tint.Clone()
+	next.Colors.Accent = token.RGB(195, 22, 105)
+	local.Set(next)
+	tt.Frame()
+	assertPixel(t, tt.Image(), "reactive tint", 50, 50, rgba(next.Colors.Accent))
+	if after := tt.Stats(); after.Made != before.Made || after.Shaped != before.Shaped || after.Measured != before.Measured {
+		t.Fatalf("recolor rebuilt the diagram: %+v -> %+v", before, after)
+	}
+	if !tt.Focused("Details") {
+		t.Fatal("recolor discarded link focus")
+	}
+	idle := tt.Stats()
+	tt.Frame()
+	if after := tt.Stats(); after.Painted != idle.Painted || after.Bindings != idle.Bindings || after.Restyled != idle.Restyled {
+		t.Errorf("idle frame performed work: %+v -> %+v", idle, after)
+	}
 }

@@ -6,57 +6,50 @@ import (
 	"sync"
 	"weak"
 
+	s "github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go/token"
 	"github.com/imuxin/pele-go/token/preset"
 )
 
-// Apply sets the window's theme for the current MyGo build. Nil uses the
-// light preset.
-func Apply(c *mygo.Context, t *token.Theme) {
-	if c.Valid() {
-		c.SetTheme(Project(t))
+// Apply installs an immutable window theme. Nil selects Pele Light.
+func Apply(t *token.Theme) { mygo.Current().SetTheme(Project(t)) }
+
+// ApplyThemes follows the operating system. Passing nil for either theme
+// restores MyGo's native light and dark pair.
+func ApplyThemes(light, dark *token.Theme) {
+	c := mygo.Current()
+	if light == nil || dark == nil {
+		c.SetThemes(nil, nil)
+		return
 	}
+	c.SetThemes(Project(light), Project(dark))
 }
 
-// Scoped returns a themed column. Its Children callback and overlays built
-// inside that callback inherit t. A nil theme inherits the parent scope.
-func Scoped(c *mygo.Context, t *token.Theme) mygo.Element {
-	if !c.Valid() {
-		return mygo.Element{}
-	}
-	if t == nil {
-		return mygo.Themed(c, nil)
-	}
-	return mygo.Themed(c, Project(t))
-}
+// Current reads the native theme at the current mount point. Use Bound
+// for values that will be read again after mounting.
+func Current() *token.Theme { return fromNative(mygo.Current().Theme()) }
 
-// From returns the source tokens of the active MyGo subtree. A native MyGo
-// theme uses the preset matching its appearance. Nil uses the light preset.
-func From(c *mygo.Context) *token.Theme {
-	native := c.Theme()
-	if native == nil {
-		return preset.Light()
+func fromNative(native *mygo.Theme) *token.Theme {
+	if sc := scopeOf(native); sc != nil {
+		return sc.tokens
 	}
 	if t := source(native); t != nil {
 		return t
 	}
-	if native.Dark {
+	if native != nil && native.Dark {
 		return preset.Dark()
 	}
 	return preset.Light()
 }
 
-// Current is equivalent to From.
-func Current(c *mygo.Context) *token.Theme { return From(c) }
-
 // Color projects straight-alpha color into MyGo, preserving native OKLCH.
-func Color(c token.Color) mygo.Color {
+func Color(c token.Color) s.Color {
 	if c.Space == token.SpaceOKLCH {
-		return mygo.Oklch(c.C1, c.C2, c.C3).Alpha(c.A)
+		return s.Oklch(c.C1, c.C2, c.C3).Alpha(c.A)
 	}
 	r, g, b, a := c.ToSRGB()
-	return mygo.Color{R: r, G: g, B: b, A: a}
+	return s.RGBA(r, g, b, float32(a)/255)
 }
 
 // ApplyFocusRing configures the element's native keyboard focus ring. The

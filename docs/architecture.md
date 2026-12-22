@@ -2,13 +2,15 @@
 
 [简体中文](architecture-zh.md)
 
-The port is based on Pele 1.13.0 (`3a2f075`), which targets Mermaid 12.1.0. Its goal is to generate SVG from Mermaid source within a Go process and draw the same diagram in MyGo's immediate-mode UI. The reference implementation has 33 diagram types and 522 documentation examples.
+The port is based on Pele 1.13.0 (`3a2f075`), which targets Mermaid 12.1.0. Its goal is to generate SVG from Mermaid source within a Go process and draw the same diagram in MyGo 1.0's retained UI. The reference implementation has 33 diagram types and 522 documentation examples.
 
 ## Usage paths
 
 The module path is `github.com/imuxin/pele-go`, and the root package is named `pele`. `pele.Render(source, ...pele.Options)` returns a `Result` and an `error`. `Result` contains `SVG`, `Type`, `MermaidType`, `Width`, `Height`, and `Links`. `pele.Parse` returns a `*pele.Diagram` that can be reused concurrently; call `Layout` on it to obtain a `scene.Drawing`, or `Render` to generate SVG. Hosts can use `pele.DetectType` and `pele.Supports` to inspect input before parsing.
 
-`cmd/pele` reads source text from a file specified as an argument or from standard input, optionally selects a built-in theme with `-theme`, and writes SVG to a file or standard output. `ui.Diagram(c, parsed, ...ui.DiagramProps)` displays a parsed diagram in a MyGo element. When `DiagramProps.Drawing` is supplied, the component uses the caller's layout directly, allowing it to share exact element coordinates with SVG export. The example gallery provides editable source text, error locations, diagram type selection, and theme switching.
+`cmd/pele` reads source text from a file specified as an argument or from standard input, optionally selects a built-in theme with `-theme`, and writes SVG to a file or standard output. `ui.Diagram(parsed, ...ui.DiagramProps)` displays a parsed diagram in a MyGo element. When `DiagramProps.Drawing` is supplied, the component uses the caller's layout directly, allowing it to share exact element coordinates with SVG export. The example gallery provides editable source text, error locations, diagram type selection, and theme switching.
+
+`ui.DiagramFunc` tracks inputs in a memo. Layout depends on model or drawing identity, font, locale and any geometry, width and resource settings used during layout. Viewport changes, recoloring and callback changes reuse that geometry. Native links use MyGo's `Placer` with the same frame's viewport transform as the canvas. The test-only `internal/uitest` helper closes test windows and checks reactive diagnostics. Production packages cannot import it.
 
 ## Dependencies and data ownership
 

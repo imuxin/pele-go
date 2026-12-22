@@ -12,6 +12,8 @@ ci:
 	trap 'exit 1' HUP INT TERM; \
 	cp go.mod go.sum "$$moddir"; \
 	export GOWORK=off; \
-	go vet -mod=readonly -modfile="$$moddir/go.mod" ./...; \
-	go build -mod=readonly -modfile="$$moddir/go.mod" ./...; \
+	GOFLAGS="-mod=readonly -modfile=$$moddir/go.mod" go tool mygo vet .; \
+	CGO_ENABLED=0 go build -mod=readonly -modfile="$$moddir/go.mod" ./...; \
+	CGO_ENABLED=0 go build -mod=readonly -modfile="$$moddir/go.mod" -tags mygo_noinspector ./...; \
+	if [ "$$(go env GOOS)" = darwin ]; then export CGO_ENABLED=0; else export CGO_ENABLED=1; fi; \
 	go test -mod=readonly -modfile="$$moddir/go.mod" -count=1 -v -race ./...

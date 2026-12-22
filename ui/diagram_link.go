@@ -2,7 +2,9 @@ package ui
 
 import (
 	"math"
+	"slices"
 
+	"github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
 	"github.com/imuxin/pele-go/scene"
@@ -55,67 +57,102 @@ func (d diagramDrawing) resolveLinks(policy scene.ResourcePolicy, images map[int
 	return links
 }
 
-func (d diagramDrawing) interactiveView(c *mygo.Context, element mygo.Element, tokens *token.Theme, images map[int]mygo.ImageSource, links []diagramLink, onLink func(pele.LinkInfo)) mygo.Element {
-	services := c.Services()
-	// RoleImage is a leaf in MyGo's access tree. A group exposes its links.
-	return element.Role(mygo.RoleGroup).RoleDescription("diagram").Children(func() {
-		canvas := mygo.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).PassThrough().Clip()
-		previous := canvas.LayoutBounds()
-		viewport := d.viewport(mygo.Rect{W: previous.W, H: previous.H})
-		canvas.Draw(func(p *mygo.Painter, bounds mygo.Rect) {
-			placed := viewport
-			placed.box.X += bounds.X
-			placed.box.Y += bounds.Y
-			// Absolute native controls need a completed layout to get the same
-			// aspect fit. During a resize, keep paint and hits on one fit until
-			// the next build and crop the old fit to the actual canvas.
-			if bounds.W != previous.W || bounds.H != previous.H {
-				services.Invalidate()
-				p.Clip(bounds, 0, func() { d.paint(p, placed, tokens, images) })
-				return
-			}
-			d.paint(p, placed, tokens, images)
-		}).Children(func() {
-			if viewport.scale == 0 {
-				return
-			}
-			for _, link := range links {
-				link.build(c, viewport, previous.W, previous.H, tokens, onLink)
-			}
-		})
-	})
+// The links and the painter use the same aspect fit in the same layout
+// pass. No previous-frame bounds, invalidation loop or resize remount.
+type linkLayer struct {
+	frame   *mygo.Memo[*diagramFrame]
+	buttons map[linkKey]*linkButton
 }
 
-func (l diagramLink) build(c *mygo.Context, viewport diagramViewport, width, height float32, tokens *token.Theme, onLink func(pele.LinkInfo)) {
-	bounds := l.area.bounds
-	box := viewport.rect(float64(bounds.X), float64(bounds.Y), float64(bounds.W), float64(bounds.H))
-	if box.W == 0 || box.H == 0 {
+type linkKey struct {
+	index int
+	info  pele.LinkInfo
+	label string
+}
+type linkButton struct {
+	element mygo.Element
+	area    linkArea
+	scale   float64
+	offset  float32
+	color   style.Color
+}
+
+func (l diagramLink) key() linkKey { return linkKey{l.index, l.info, l.label} }
+
+func (v *diagramView) mountLinks() {
+	layer := &linkLayer{frame: v.frame, buttons: make(map[linkKey]*linkButton)}
+	canvas := mygo.Box().BaseStyle(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Right(0), style.Overflow(style.Clip)).PassThrough(true).Placer(layer)
+	canvas.Children(func() {
+		// Hit closures change with the geometry. Only native identity and
+		// accessible text belong in For, so a repaint keeps keyboard focus.
+		keys := mygo.NewMemoFunc(func() []linkKey {
+			links := v.frame.Get().links
+			out := make([]linkKey, len(links))
+			for i, link := range links {
+				out[i] = link.key()
+			}
+			return out
+		}, slices.Equal)
+		mygo.For(keys.Get, func(k linkKey) linkKey { return k }, func(key linkKey) {
+			b := &linkButton{}
+			b.element = mygo.ButtonBase().BaseStyle(style.Cursor(style.CursorPointer)).Role(mygo.RoleLink).Label(key.label).
+				HitTest(b.hit).OnClick(func() {
+				if activate := v.frame.Peek().onLink; activate != nil {
+					activate(key.info)
+				}
+			})
+			layer.buttons[key] = b
+			mygo.OnCleanup(func() { delete(layer.buttons, key) })
+		})
+	})
+	mygo.Watch(v.frame.Get, func(_, _ *diagramFrame) { canvas.Relayout() })
+}
+
+func (l *linkLayer) ContentSize() (float32, float32) { return 0, 0 }
+
+func (l *linkLayer) Place(width, height float32) {
+	f := l.frame.Peek()
+	if f.drawing == nil {
 		return
 	}
-	key := struct {
-		Index int
-		Link  pele.LinkInfo
-	}{l.index, l.info}
-	button := mygo.ButtonBase(c.Key(key)).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).
-		Role(mygo.RoleLink).Label(l.label).Cursor(mygo.CursorPointer)
-	if l.area.contains != nil {
-		button.HitTest(func(x, y float32, r mygo.Rect) bool {
-			// MyGo has already inverted the element's visual transform.
-			sx := bounds.X + float32(float64(x-r.X)/viewport.scale)
-			sy := bounds.Y + float32(float64(y-r.Y)/viewport.scale)
-			return l.area.contains(sx, sy)
-		})
-	}
-	theme.ApplyFocusRing(button, tokens, false)
-	ringWidth := tokens.FocusRing.Width
+	view := f.drawing.viewport(mygo.Rect{W: width, H: height})
+	ring := f.tokens.FocusRing
+	ringWidth := ring.Width
 	if ringWidth <= 0 {
-		ringWidth = 2 // MyGo's default width when the theme leaves it unset.
+		ringWidth = 2
 	}
-	margin := tokens.FocusRing.Offset + ringWidth
-	if box.X < margin || box.Y < margin || width-box.X-box.W < margin || height-box.Y-box.H < margin {
-		button.FocusRingOffset(-ringWidth)
+	for _, link := range f.links {
+		b := l.buttons[link.key()]
+		if b == nil {
+			continue
+		}
+		b.area, b.scale = link.area, view.scale
+		bounds := b.area.bounds
+		box := view.rect(float64(bounds.X), float64(bounds.Y), float64(bounds.W), float64(bounds.H))
+		offset := ring.Offset
+		margin := offset + ringWidth
+		if min(box.X, box.Y, width-box.X-box.W, height-box.Y-box.H) < margin {
+			offset = -ringWidth
+		}
+		if color := theme.Color(ring.Color); color != b.color || offset != b.offset {
+			b.element.FocusRingOffset(offset).FocusRingColor(color)
+			b.color, b.offset = color, offset
+		}
+		b.element.Place(box.X, box.Y, box.W, box.H)
 	}
-	button.OnClick(func() { onLink(l.info) })
+}
+
+func (b *linkButton) hit(x, y float32, r mygo.Rect) bool {
+	if b.scale <= 0 {
+		return false
+	}
+	if b.area.contains == nil {
+		return true
+	}
+	// MyGo already inverted the element's visual transform.
+	sx := b.area.bounds.X + float32(float64(x-r.X)/b.scale)
+	sy := b.area.bounds.Y + float32(float64(y-r.Y)/b.scale)
+	return b.area.contains(sx, sy)
 }
 
 func (e diagramElement) linkArea(image mygo.ImageSource, tokens *token.Theme) linkArea {
@@ -143,9 +180,9 @@ func (e diagramElement) labelArea(units diagramViewport) linkArea {
 	var area linkArea
 	var rows []mygo.Rect
 	for _, line := range e.lines {
-		metrics := line.layout.Lines()[0]
-		row := mygo.Rect{X: x + line.left + metrics.Rect.X, Y: y + line.top + metrics.Baseline - metrics.Ascent,
-			W: metrics.Rect.W, H: metrics.Ascent + metrics.Descent}
+		metrics := line.layout.Lines[0]
+		row := mygo.Rect{X: x + line.left + metrics.X, Y: y + line.top + metrics.Baseline - metrics.Ascent,
+			W: metrics.Width, H: metrics.Ascent + metrics.Descent}
 		if row.W <= 0 || row.H <= 0 {
 			continue
 		}
@@ -160,7 +197,7 @@ func (e diagramElement) labelArea(units diagramViewport) linkArea {
 	}
 	area.contains = func(x, y float32) bool {
 		for _, row := range rows {
-			if row.Contains(x, y) {
+			if row.Contains(mygo.Point{X: x, Y: y}) {
 				return true
 			}
 		}
@@ -183,7 +220,7 @@ func (e diagramElement) pointArea(units diagramViewport, tokens *token.Theme) li
 	}
 	var half float32
 	if diagramColor(tokens, e.Style.Stroke, strokeRole).A != 0 {
-		half = units.strokeWidth(e.Style.Width) / 2
+		half = units.strokeWidth(&e.Style) / 2
 		bounds.X, bounds.Y = bounds.X-half, bounds.Y-half
 		bounds.W, bounds.H = bounds.W+2*half, bounds.H+2*half
 	}
@@ -208,7 +245,7 @@ func (e diagramElement) pathArea(units diagramViewport, tokens *token.Theme) lin
 	fill := diagramColor(tokens, e.Style.Fill, "none").A != 0
 	var half float32
 	if diagramColor(tokens, e.Style.Stroke, "line").A != 0 {
-		half = units.strokeWidth(e.Style.Width) / 2
+		half = units.strokeWidth(&e.Style) / 2
 		bounds.X, bounds.Y = bounds.X-half, bounds.Y-half
 		bounds.W, bounds.H = bounds.W+2*half, bounds.H+2*half
 	}

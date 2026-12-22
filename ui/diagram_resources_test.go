@@ -3,11 +3,14 @@ package ui
 import (
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	mygo "github.com/egoist/mygo/ui"
 	"github.com/imuxin/pele-go"
+	"github.com/imuxin/pele-go/internal/uitest"
 	"github.com/imuxin/pele-go/scene"
 	"github.com/imuxin/pele-go/theme"
 	"github.com/imuxin/pele-go/token"
@@ -26,9 +29,9 @@ func TestDiagramImageResolverFitsAndFallsBack(t *testing.T) {
 	tokens.Colors.Surface = token.RGB(184, 204, 222)
 	parsed := parseDiagram(t, "info")
 	var sources []string
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		Diagram(c, parsed, DiagramProps{
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		Diagram(parsed, DiagramProps{
 			Drawing:   &drawing,
 			Resources: scene.ResourcePolicy{ImageSchemes: []string{"https", "assets", "data"}},
 			ResolveImage: func(source string) mygo.ImageSource {
@@ -82,21 +85,20 @@ func TestDiagramLinksFollowTransformedDrawingAndKeyboard(t *testing.T) {
 	tokens.FocusRing = token.FocusRing{Color: token.RGB(217, 20, 174), Width: 3, Offset: 2}
 	parsed, bitmap := parseDiagram(t, "info"), stripedBitmap()
 	var clicks []pele.LinkInfo
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		windowWidth, _ := c.Size()
-		mygo.Column(c).Padding(30, 0, 0, 24).Children(func() {
-			Diagram(c, parsed, DiagramProps{
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		mygo.Column().Style(s.Width(s.Fill), s.Padding(30, 66, 0, 24)).Children(func() {
+			Diagram(parsed, DiagramProps{
 				Drawing:      &drawing,
 				Width:        280,
 				Height:       210,
 				ResolveImage: func(string) mygo.ImageSource { return bitmap },
 				OnLink:       func(link pele.LinkInfo) { clicks = append(clicks, link) },
-			}).Width(min(280, windowWidth-90)).TransformOrigin(0, 0).Scale(1.25, 1.25).Translate(18, 12)
+			}).Style(s.Width(s.Fill), s.MaxWidth(280), s.Origin(0, 0), s.Scale(1.25), s.X(18), s.Y(12))
 		})
 	}, 440, 340)
 	group := diagramAccess(t, tt, mygo.RoleGroup, "Clickable drawing")
-	if group.Description != "Link geometry" || group.Focusable || tt.FramePending() {
+	if group.Description != "Link geometry" || group.Focusable || tt.FrameRequested() {
 		t.Fatalf("interactive diagram did not settle with the right semantics: %+v", group)
 	}
 	if _, ok := tt.AccessByRole(mygo.RoleLink, "Refused"); ok {
@@ -105,7 +107,7 @@ func TestDiagramLinksFollowTransformedDrawingAndKeyboard(t *testing.T) {
 
 	click := func(x, y, width float32) {
 		scale := width / 200
-		tt.ClickAt(42+1.25*x*scale, 42+1.25*((210-100*scale)/2+y*scale))
+		tt.ClickAt(mygo.Point{X: 42 + 1.25*x*scale, Y: 42 + 1.25*((210-100*scale)/2+y*scale)})
 	}
 	tt.Key(0, mygo.KeyTab)
 	focus := diagramAccess(t, tt, mygo.RoleLink, "View & edit")
@@ -128,9 +130,20 @@ func TestDiagramLinksFollowTransformedDrawingAndKeyboard(t *testing.T) {
 	click(170, 58, 280) // contain letterbox
 	click(170, 67, 280)
 	click(170, 22, 280) // refused URL
-	tt.SetSize(320, 340)
+	before := tt.Stats()
+	tt.Resize(320, 340)
+	resized := diagramAccess(t, tt, mygo.RoleLink, "View & edit").Bounds
+	if delta := math.Abs(float64(resized.W - focus.Bounds.W*230/280)); delta > .01 {
+		t.Fatalf("first resize frame has stale links: %v -> %v", focus.Bounds, resized)
+	}
+	if after := tt.Stats(); after.Made != before.Made || after.Shaped != before.Shaped {
+		t.Fatalf("resize recreated nodes or shaped labels: %+v -> %+v", before, after)
+	}
 	click(32, 22, 230)
-	if tt.FramePending() {
+	// The tester may request a follow-up paint after a window resize.
+	// Hit testing already used the new geometry on the first frame.
+	tt.Frame()
+	if tt.FrameRequested() {
 		t.Fatal("resized interactive diagram did not settle")
 	}
 	docs := pele.LinkInfo{ID: "docs", Href: "https://example.test/?a=x%26y&b=z"}
@@ -164,16 +177,16 @@ func TestDiagramParsedResourcesUseCurrentPolicyAndCallbacks(t *testing.T) {
 		link  pele.LinkInfo
 	}
 	var (
-		step     int
+		step     = mygo.NewSignal(0)
 		resolves []int
 		clicks   []activation
-		prepared []diagramElement
+		mounted  *diagramView
 	)
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		theme.Apply(c, tokens)
-		if mygo.ButtonBase(c).Size(125, 28).Label("Change resources").Clicked() {
-			step++
-			switch step {
+	tt := uitest.New(t, func() {
+		theme.Apply(tokens)
+		mygo.ButtonBase().Style(s.Width(125), s.Height(28)).Label("Change resources").OnClick(func() {
+			step.Set(step.Peek() + 1)
+			switch step.Peek() {
 			case 2:
 				policy.ImageSchemes[0], policy.LinkSchemes[0] = "https", "https"
 			case 3:
@@ -182,24 +195,25 @@ func TestDiagramParsedResourcesUseCurrentPolicyAndCallbacks(t *testing.T) {
 			case 4:
 				policy.DisableLinks, policy.DisableImages = false, false
 			}
-		}
-		phase := step
-		props := DiagramProps{Resources: policy}
-		if phase != 4 {
-			props.ResolveImage = func(source string) mygo.ImageSource {
-				if source != "assets:preview" {
-					t.Errorf("unexpected image source %q in phase %d", source, phase)
+		})
+		mounted = mountDiagram(func() (*pele.Diagram, DiagramProps) {
+			phase := step.Get()
+			props := DiagramProps{Resources: policy}
+			if phase != 4 {
+				props.ResolveImage = func(source string) mygo.ImageSource {
+					if source != "assets:preview" {
+						t.Errorf("unexpected image source %q in phase %d", source, phase)
+					}
+					resolves = append(resolves, phase)
+					if phase == 0 {
+						return redImage
+					}
+					return blueImage
 				}
-				resolves = append(resolves, phase)
-				if phase == 0 {
-					return redImage
-				}
-				return blueImage
+				props.OnLink = func(link pele.LinkInfo) { clicks = append(clicks, activation{phase, link}) }
 			}
-			props.OnLink = func(link pele.LinkInfo) { clicks = append(clicks, activation{phase, link}) }
-		}
-		e := Diagram(c.Key("resource diagram"), parsed, props)
-		prepared = mygo.Local(e, diagramStateKey{}, func() diagramState { return diagramState{} }).drawing.elements
+			return parsed, props
+		})
 	}, 300, 320)
 	press := func(name string) {
 		t.Helper()
@@ -211,16 +225,16 @@ func TestDiagramParsedResourcesUseCurrentPolicyAndCallbacks(t *testing.T) {
 	x, y := int(opened.X)+8, int(opened.Y)+5
 	assertPixel(t, tt.Image(), "initial resolver", x, y, rgba(red))
 	press("Open preview")
-	firstLayout := prepared
+	firstLayout := mounted.frame.Peek().drawing.elements
 	press("Change resources")
 	assertPixel(t, tt.Image(), "updated resolver", x, y, rgba(blue))
 	press("Open preview")
-	if &firstLayout[0] != &prepared[0] {
+	if &firstLayout[0] != &mounted.frame.Peek().drawing.elements[0] {
 		t.Fatal("changing callbacks recreated the parsed layout")
 	}
 
 	press("Change resources")
-	if &firstLayout[0] == &prepared[0] {
+	if &firstLayout[0] == &mounted.frame.Peek().drawing.elements[0] {
 		t.Fatal("an in-place scheme change reused the previous layout")
 	}
 	if _, ok := tt.AccessByRole(mygo.RoleLink, "Open preview"); ok {
@@ -235,7 +249,7 @@ func TestDiagramParsedResourcesUseCurrentPolicyAndCallbacks(t *testing.T) {
 	if _, ok := tt.AccessByRole(mygo.RoleLink, ""); ok {
 		t.Fatal("disabling links left a native link in the access tree")
 	}
-	tt.ClickAt(opened.X+opened.W/2, opened.Y+opened.H/2)
+	tt.ClickAt(mygo.Point{X: opened.X + opened.W/2, Y: opened.Y + opened.H/2})
 	assertPixel(t, tt.Image(), "disabled images fallback", x, y, rgba(tokens.Colors.Surface))
 	press("Change resources")
 	diagramAccess(t, tt, mygo.RoleImage, "Resource flow")
@@ -267,8 +281,8 @@ func TestDiagramHiDPIRetinaSVGImage(t *testing.T) {
 	drawing := scene.Drawing{Width: 220, Height: 220, Title: "Retina banner"}
 	drawing.Image(10, 10, 200, 200, "logo.svg", "slice", scene.Style{ID: "logo", Href: "#logo"})
 
-	tt := mygo.NewTester(func(c *mygo.Context) {
-		Diagram(c, parsed, DiagramProps{
+	tt := uitest.New(t, func() {
+		Diagram(parsed, DiagramProps{
 			Drawing:      &drawing,
 			ResolveImage: func(string) mygo.ImageSource { return redSVG },
 			OnLink:       func(info pele.LinkInfo) { clicks = append(clicks, info) },
@@ -294,7 +308,7 @@ func TestDiagramHiDPIRetinaSVGImage(t *testing.T) {
 			t.Fatalf("scale %.0f filled %d/%d red pixels (center=%v)", scale, redCount, wantCount, img.RGBAAt(int(110*scale), int(110*scale)))
 		}
 		assertPixel(t, img, "outside clip", int(4*scale), int(110*scale), bg)
-		tt.ClickAt(110, 110)
+		tt.ClickAt(mygo.Point{X: 110, Y: 110})
 		if len(clicks) != i+1 || clicks[i] != (pele.LinkInfo{ID: "logo", Href: "#logo"}) {
 			t.Fatalf("scale %.0f clicks = %+v", scale, clicks)
 		}
@@ -303,8 +317,8 @@ func TestDiagramHiDPIRetinaSVGImage(t *testing.T) {
 	// Verify Cover framing keeps the middle third centered under HiDPI downscaling.
 	framed := scene.Drawing{Width: 220, Height: 220, Title: "Framed banner"}
 	framed.Image(10, 10, 200, 200, "tri.svg", "slice", scene.Style{})
-	ttFramed := mygo.NewTester(func(c *mygo.Context) {
-		Diagram(c, parsed, DiagramProps{
+	ttFramed := uitest.New(t, func() {
+		Diagram(parsed, DiagramProps{
 			Drawing:      &framed,
 			ResolveImage: func(string) mygo.ImageSource { return triSVG },
 		})
@@ -328,4 +342,31 @@ func solidBitmap(paint token.Color) *mygo.Bitmap {
 	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
 	img.SetRGBA(0, 0, rgba(paint))
 	return mygo.NewBitmap(img)
+}
+
+func TestReactiveImageKeepsLayoutAndResolverScope(t *testing.T) {
+	parsed := parseDiagram(t, "info")
+	drawing := &scene.Drawing{Width: 100, Height: 100, Title: "Resource"}
+	drawing.Image(10, 10, 80, 80, "preview.png", "meet", scene.Style{Href: "#image", Tooltip: "Preview"})
+	red, blue := token.RGB(202, 15, 37), token.RGB(31, 71, 206)
+	image := mygo.NewSignal(solidBitmap(red))
+	calls := 0
+	var view *diagramView
+	tt := uitest.New(t, func() {
+		view = mountDiagram(func() (*pele.Diagram, DiagramProps) {
+			return parsed, DiagramProps{Drawing: drawing, OnLink: func(pele.LinkInfo) {}, ResolveImage: func(string) mygo.ImageSource {
+				calls++
+				return image.Get()
+			}}
+		})
+	}, 120, 120)
+	assertPixel(t, tt.Image(), "initial image", 50, 50, rgba(red))
+	original := view.frame.Peek().drawing
+	before := tt.Stats()
+	image.Set(solidBitmap(blue))
+	tt.Frame()
+	assertPixel(t, tt.Image(), "replacement image", 50, 50, rgba(blue))
+	if next := view.frame.Peek(); next.drawing != original || tt.Stats().Made != before.Made || calls != 2 {
+		t.Fatalf("replacing one resource rebuilt the layout or links, resolver calls %d", calls)
+	}
 }
