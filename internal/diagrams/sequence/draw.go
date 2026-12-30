@@ -46,9 +46,12 @@ func (l *layout) draw() scene.Drawing {
 		headTop += l.boxInset + l.boxTitleHeight()
 	}
 	headBottom := l.positionHeaders(headTop)
-	p := timeline{layout: l, y: headBottom + 6}
+	p := timeline{layout: l, y: headBottom}
+	if !l.model.settings.document {
+		p.y += 6
+	}
 	p.place()
-	footer := p.y + 20
+	footer := p.y + l.footerGap()
 	bottom := l.finish(&p, footer)
 
 	l.drawBoxes(&d, boxTop, bottom)
@@ -141,14 +144,15 @@ func (l *layout) drawLifelines(d *scene.Drawing, footer float64) {
 		if c.death >= 0 {
 			end = c.death
 		}
-		d.Polyline([]scene.Point{{X: c.x, Y: c.lifeline}, {X: c.x, Y: end}}, scene.Style{
-			Fill: "none", Stroke: "border", Width: 1, Dash: []float64{4, 4}, Class: "pele-lifeline", ID: l.model.participants[i].name,
-		})
+		line := l.guide("pele-lifeline", 1)
+		line.ID = l.model.participants[i].name
+		d.Polyline([]scene.Point{{X: c.x, Y: c.lifeline}, {X: c.x, Y: end}}, line)
 	}
 }
 
 func (p *timeline) place() {
 	for i, e := range p.layout.model.events {
+		p.y += p.layout.eventGap(i, e)
 		switch e.kind {
 		case messageEvent:
 			p.message(i, e)
@@ -199,8 +203,12 @@ func (p *timeline) destroy(index int, y float64) {
 func (p *timeline) note(index int) {
 	l := p.layout
 	r := l.rows[index]
+	if l.model.settings.document {
+		p.documentNote(index, r)
+		return
+	}
 	inset := max(4, l.noteInset-4)
-	y := p.y + 10
+	y := p.y
 	h := max(14, r.label.height+2*inset)
 	id := eventID(index)
 	p.foreground.Rect(r.span.left, y, r.span.width(), h, 4, scene.Style{Fill: "surface-alt", Stroke: "border", Class: "pele-note", ID: id})
@@ -210,7 +218,6 @@ func (p *timeline) note(index int) {
 
 func (p *timeline) openFrame(index int, e event) {
 	row := p.layout.rows[index]
-	p.y += 10
 	p.open = append(p.open, framePosition{top: p.y, shade: p.shade})
 	if e.block == "rect" {
 		p.shade = e.fill
@@ -221,7 +228,6 @@ func (p *timeline) openFrame(index int, e event) {
 
 func (p *timeline) section(index int) {
 	frame := &p.open[len(p.open)-1]
-	p.y += 10
 	frame.dividers = append(frame.dividers, dividerPosition{index, p.y})
 	p.y += p.layout.rows[index].label.height + 4
 }
@@ -229,7 +235,6 @@ func (p *timeline) section(index int) {
 func (p *timeline) endFrame(index int) {
 	frame := p.open[len(p.open)-1]
 	p.open = p.open[:len(p.open)-1]
-	p.y += 12
 	e, row := p.layout.model.events[index], p.layout.rows[index]
 	span := row.span
 	h := p.y - frame.top
@@ -239,20 +244,28 @@ func (p *timeline) endFrame(index int) {
 			style.Fill = "surface-alt"
 			style.FillTransparency = defaultShadeTransparency
 		}
-		p.backgrounds.Rect(span.left, frame.top, span.width(), h, 4, style)
+		radius := 4.0
+		if p.layout.model.settings.document {
+			// A document rect is a tint over the page, not an opaque panel.
+			radius, style.FillTransparency = 0, .7
+		}
+		p.backgrounds.Rect(span.left, frame.top, span.width(), h, radius, style)
 		p.shade = frame.shade
 		return
 	}
-	p.frames.Rect(span.left, frame.top, span.width(), h, 4, scene.Style{
+	p.frames.Rect(span.left, frame.top, span.width(), h, p.layout.frameRadius, scene.Style{
 		Fill: "none", Stroke: "border", Class: "pele-frame pele-frame-" + e.block, ID: eventID(index),
 	})
-	tabWidth, tabHeight := row.tabLabel.width+14, row.frameTabHeight()
-	p.frames.Rect(span.left, frame.top, tabWidth, tabHeight, 3, scene.Style{Fill: "surface", Stroke: "border", Class: "pele-frame-tab"})
-	row.tabLabel.draw(&p.frames, span.left+tabWidth/2, frame.top+(tabHeight-row.tabLabel.height)/2, "middle", scene.Style{Fill: "fg", Class: "pele-frame-kind"})
-	p.frameLabel(row.label, span.left+tabWidth+8, frame.top+2)
+	if p.layout.model.settings.document {
+		p.documentTab(row, frame.top)
+	} else {
+		tabWidth, tabHeight := row.tabLabel.width+14, row.frameTabHeight()
+		p.frames.Rect(span.left, frame.top, tabWidth, tabHeight, 3, scene.Style{Fill: "surface", Stroke: "border", Class: "pele-frame-tab"})
+		row.tabLabel.draw(&p.frames, span.left+tabWidth/2, frame.top+(tabHeight-row.tabLabel.height)/2, "middle", scene.Style{Fill: "fg", Class: "pele-frame-kind"})
+		p.frameLabel(row.label, span.left+tabWidth+8, frame.top+2)
+	}
 	for _, divider := range frame.dividers {
-		style := stroke("pele-frame-divider", "border")
-		style.Dash = []float64{4, 4}
+		style := p.layout.guide("pele-frame-divider", 1.5)
 		p.frames.Polyline([]scene.Point{{X: span.left, Y: divider.y}, {X: span.right, Y: divider.y}}, style)
 		p.frameLabel(p.layout.rows[divider.index].label, span.left+8, divider.y+2)
 	}
@@ -275,7 +288,9 @@ func (p *timeline) frameLabel(label measuredLabel, x, y float64) {
 }
 
 func (p *timeline) background(span interval) string {
-	if p.shade != "" {
+	// Label contrast is set by the underlying page or participant box
+	// when the document draws the rect at 30% opacity.
+	if p.shade != "" && !p.layout.model.settings.document {
 		return p.shade
 	}
 	boxes := p.layout.boxes

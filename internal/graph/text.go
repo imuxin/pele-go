@@ -11,10 +11,10 @@ import (
 var labelBreak = regexp.MustCompile(`(?i)<br[\s\p{Zs}]*/?>|\\n|\r\n?|\n`)
 
 type textBlock struct {
-	lines      []string
-	rich       *scene.TextLayout
-	literal    bool
-	w, h, size float64
+	lines          []string
+	rich           *scene.TextLayout
+	literal, boxed bool
+	w, h, size     float64
 }
 
 func (l *layout) text(value string, size, preferredWidth float64) textBlock {
@@ -24,6 +24,10 @@ func (l *layout) text(value string, size, preferredWidth float64) textBlock {
 func (l *layout) label(value string, size, preferredWidth float64, literal bool) textBlock {
 	if strings.TrimSpace(value) == "" {
 		return textBlock{}
+	}
+	lineHeight := size * 1.25
+	if l.style != 0 {
+		lineHeight = size * 1.3
 	}
 	limit := preferredWidth
 	if positive(l.wrapWidth) {
@@ -35,7 +39,7 @@ func (l *layout) label(value string, size, preferredWidth float64, literal bool)
 	if !literal {
 		opts := l.opts
 		opts.FontSize = size
-		if label, ok := opts.LayoutText(value, limit, size*1.25, l.markdown); ok {
+		if label, ok := opts.LayoutText(value, limit, lineHeight, l.markdown); ok {
 			return textBlock{rich: &label, w: label.Width, h: label.Height, size: size}
 		} else {
 			value = label.PlainText(value)
@@ -55,7 +59,7 @@ func (l *layout) label(value string, size, preferredWidth float64, literal bool)
 	for _, line := range block.lines {
 		block.w = max(block.w, measure(line))
 	}
-	block.h = size * 1.25 * float64(len(block.lines))
+	block.h = lineHeight * float64(len(block.lines))
 	return block
 }
 
@@ -115,9 +119,13 @@ func (b textBlock) draw(d *scene.Drawing, x, y float64, anchor string, style sce
 	if b.literal {
 		draw = d.LiteralLabel
 	}
+	if len(b.lines) == 0 {
+		return
+	}
+	lineHeight := b.h / float64(len(b.lines))
 	for i, line := range b.lines {
 		if line != "" {
-			draw(x, y+b.size*(1+1.25*float64(i)), line, b.size, anchor, style)
+			draw(x, y+b.size+lineHeight*float64(i), line, b.size, anchor, style)
 		}
 	}
 }

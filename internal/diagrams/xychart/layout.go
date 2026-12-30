@@ -49,6 +49,7 @@ type legendItem struct {
 }
 
 type layout struct {
+	sideTitle                 bool
 	opts                      scene.Options
 	width, height, padding    float64
 	legendWidth, legendHeight float64
@@ -75,8 +76,8 @@ func (m chart) Layout(opts scene.Options) (scene.Drawing, error) {
 	if m.settings.background != "" {
 		d.Rect(0, 0, d.Width, d.Height, 0, scene.Style{Fill: m.settings.background, Stroke: "none", Class: "pele-chart-background"})
 	}
-	l.title.draw(&d, d.Width/2, l.padding+l.title.height/2, "middle", scene.Style{Fill: m.settings.titleColor, Class: "pele-title"})
-	l.drawGrid(&d)
+	l.title.draw(&d, d.Width/2, l.padding+l.title.height/2, "middle", scene.Style{Fill: m.settings.titleColor, Class: "pele-title", Bold: m.settings.document})
+	l.drawGrid(&d, m.settings.document)
 	var labels scene.Drawing
 	l.drawSeries(&d, &labels, m)
 	l.drawAxes(&d)
@@ -175,7 +176,8 @@ func (l *layout) measureAxes(m chart) {
 	if l.title.height > 0 {
 		top += l.title.height + gap
 	}
-	if l.left.title.height > 0 {
+	l.sideTitle = s.document && l.left.title.width > 0 && l.left.title.width+gap < width*.18
+	if l.left.title.height > 0 && !l.sideTitle {
 		top += l.left.title.height + gap
 	}
 	if !s.horizontal && (s.showValues || pointRoom > 0) {
@@ -198,6 +200,9 @@ func (l *layout) measureAxes(m chart) {
 		for _, mark := range l.left.marks {
 			x = max(x, pad+l.left.tick+gap+mark.label.width)
 		}
+	}
+	if l.sideTitle {
+		x += l.left.title.width + 2*gap
 	}
 	w := max(width/20, width-x-right)
 	if s.horizontal {
@@ -322,7 +327,16 @@ func (l layout) pointLabelRoom(m chart) float64 {
 	return widest
 }
 
-func (l layout) drawGrid(d *scene.Drawing) {
+func (l layout) drawGrid(d *scene.Drawing, document bool) {
+	if document {
+		// One dashed path per grid row keeps scene size linear in height.
+		a := l.area
+		dots := scene.Style{Class: "pele-grid", Stroke: "border", Width: 1.5, Dash: []float64{1, 19}, RoundCap: true}
+		for y := a.y; y <= a.y+a.h; y += 20 {
+			line(d, scene.Point{X: a.x, Y: y}, scene.Point{X: a.x + a.w, Y: y}, dots)
+		}
+		return
+	}
 	marks := l.left.marks
 	if l.area.horizontal {
 		marks = l.bottom.marks
@@ -366,7 +380,11 @@ func (l layout) drawAxes(d *scene.Drawing) {
 			mark.label.draw(d, x, bottom+l.bottom.tick+gap+mark.label.height/2, "middle", scene.Style{Fill: l.bottom.labelColor, Class: "pele-axis-label"})
 		}
 	}
-	l.left.title.draw(d, l.padding, a.y-gap-l.left.title.height/2, "start", scene.Style{Fill: l.left.titleColor, Class: "pele-axis-title"})
+	titleX, titleY := l.padding, a.y-gap-l.left.title.height/2
+	if l.sideTitle {
+		titleY = a.y + a.h/2
+	}
+	l.left.title.draw(d, titleX, titleY, "start", scene.Style{Fill: l.left.titleColor, Class: "pele-axis-title"})
 	y := l.height - l.padding - l.bottom.title.height/2
 	if l.legendBelow {
 		y -= l.legendHeight + l.padding

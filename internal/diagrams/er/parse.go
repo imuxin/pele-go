@@ -14,8 +14,14 @@ import (
 func Parse(in syntax.Input) (scene.Model, error) {
 	lines := make([]syntax.Line, 1, len(in.Lines)+1)
 	lines[0] = syntax.Line{Number: in.HeaderLine, Text: in.Header}
+	config, _ := in.Config["er"].(map[string]any)
+	document := config["style"] == "document"
+	dir := "TB"
+	if document {
+		dir = "LR"
+	}
 	p := parser{
-		source: source{lines: append(lines, in.Lines...)}, direction: "TB", maxEdges: in.MaxEdges,
+		source: source{lines: append(lines, in.Lines...)}, direction: dir, maxEdges: in.MaxEdges,
 		entityAt: make(map[string]*entity), groupAt: make(map[string]*subgraph),
 		parentOf: make(map[string]string), definitions: make(map[string]styleRules),
 	}
@@ -43,7 +49,11 @@ func Parse(in syntax.Input) (scene.Model, error) {
 	if len(p.open) > 0 {
 		return nil, p.open[len(p.open)-1].start.error("Unterminated subgraph. Expected 'end'.")
 	}
-	return p.model(in.Title), nil
+	m := p.model(in.Title)
+	if document {
+		m.graph.Style = graph.EntityDocument
+	}
+	return m, nil
 }
 
 type entity struct {

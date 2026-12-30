@@ -21,7 +21,7 @@ type section struct {
 
 type chart struct {
 	title, accTitle, description string
-	showData                     bool
+	showData, document           bool
 	sections                     []section
 	textPosition, donutHole      float64
 	legendPosition               string
@@ -59,6 +59,10 @@ func Parse(in syntax.Input) (scene.Model, error) {
 
 func (m *chart) configure(config map[string]any) {
 	settings, _ := config["pie"].(map[string]any)
+	m.document = settings["style"] == "document"
+	if m.document {
+		m.textPosition = .65
+	}
 	if position, ok := numberSetting(settings["textPosition"]); ok && position >= 0 && position <= 1 {
 		m.textPosition = position
 	}

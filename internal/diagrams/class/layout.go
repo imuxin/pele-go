@@ -20,13 +20,16 @@ type boxAppearance struct {
 	sections     [2][]member
 }
 
-func (p *parser) model(title string, hideEmpty, hierarchical bool) (scene.Model, error) {
+func (p *parser) model(title string, hideEmpty, hierarchical, document bool) (scene.Model, error) {
 	if p.accTitle != "" {
 		title = p.accTitle
 	}
 	m := diagram{
 		graph: graph.Graph{Direction: p.direction}, title: title, description: p.description,
 		boxes: make(map[string]boxAppearance, len(p.classes)),
+	}
+	if document {
+		m.graph.Style = graph.ClassDocument
 	}
 	for _, ns := range p.namespaces {
 		label, parent := ns.label, namespaceID(ns.parent)

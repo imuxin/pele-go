@@ -25,6 +25,11 @@ func (l *layout) spaceColumns() {
 		}
 		prev := l.visible[rank-1]
 		gaps[rank-1] = (l.columns[i].w+l.columns[prev].w)/2 + l.gap
+		// Give short captions a readable lifeline pitch, without adding
+		// the same extra space between already wide labels.
+		if l.model.settings.document && !finite(l.room) {
+			gaps[rank-1] = max(gaps[rank-1], l.actorWidth+20+l.gap)
+		}
 		otherBox := l.model.participants[prev].box
 		if actor.box != otherBox {
 			if actor.box >= 0 {
@@ -71,10 +76,11 @@ func (l *layout) spaceColumns() {
 		l.bounds.include(box.span)
 	}
 	for _, i := range l.visible {
-		c := l.columns[i]
-		l.bounds.include(interval{c.x - c.w/2, c.x + c.w/2})
+		l.bounds.include(l.columns[i].bounds())
 	}
 }
+
+func (c column) bounds() interval { return interval{c.x - c.w/2, c.x + c.w/2} }
 
 func (l *layout) addBoxColumn(rank, box int) {
 	if n := len(l.boxes); n > 0 {
@@ -116,9 +122,9 @@ func (l *layout) measureRows() []gapNeed {
 			l.messageOffsets(i, e, r, depth)
 			if a == b {
 				geometry := messagePath(e, *r, 0, 0)
-				needs = l.require(needs, a, a+1, geometry.turn+r.label.width+selfLabelGap+noteGap)
+				needs = l.require(needs, a, a+1, geometry.turn+r.label.width+selfLabelGap+l.selfClearance)
 			} else {
-				need := r.label.width + 2*messageInset + math.Abs(r.fromOffset) + math.Abs(r.toOffset) + r.numberWidth
+				need := r.label.width + 2*l.messageInset + math.Abs(r.fromOffset) + math.Abs(r.toOffset) + r.numberWidth
 				needs = l.require(needs, a, b, need)
 			}
 			l.updateDepth(i, e, depth)
@@ -127,12 +133,12 @@ func (l *layout) measureRows() []gapNeed {
 			r.label = l.measure(e.label, l.small, 0)
 			r.fromOffset = activationEdge(depth[e.from], -1)
 			r.toOffset = activationEdge(depth[e.from], 1)
-			w := r.label.width + 2*l.noteInset
+			w, gap := l.noteSize(e, r)
 			switch e.placement {
 			case noteLeft:
-				needs = l.require(needs, a-1, a, w+2*noteGap-r.fromOffset)
+				needs = l.require(needs, a-1, a, w+gap+noteGap-r.fromOffset)
 			case noteRight:
-				needs = l.require(needs, a, a+1, w+2*noteGap+r.toOffset)
+				needs = l.require(needs, a, a+1, w+gap+noteGap+r.toOffset)
 			case noteOver:
 				if a == b {
 					needs = l.require(needs, a-1, a, w/2+noteGap)
@@ -275,11 +281,18 @@ func (l *layout) placeRows() {
 		l.bounds.include(r.span)
 		if len(open) > 0 {
 			parent := &l.rows[open[len(open)-1]]
-			pad := l.frameInset
+			span, pad := r.span, l.frameInset
 			if e.kind == closeEvent {
 				pad = l.frameNest
+			} else if l.model.settings.document {
+				// A fragment includes participant headers as well as any notes
+				// or self messages that reach past the column boundaries.
+				span.include(l.columns[e.from].bounds())
+				if e.kind != activateEvent {
+					span.include(l.columns[e.to].bounds())
+				}
 			}
-			parent.span.include(r.span.inset(-pad))
+			parent.span.include(span.inset(-pad))
 		}
 	}
 }
@@ -287,6 +300,16 @@ func (l *layout) placeRows() {
 func (l *layout) openFrame(e event, r *eventLayout) {
 	r.span = emptyInterval()
 	if e.block != "rect" {
+		if l.model.settings.document {
+			title := e.label
+			if title.text != "" {
+				title.text = " [" + title.text + "]"
+			}
+			title.text = e.block + title.text
+			r.tabLabel = l.measure(title, l.small, 240)
+			r.minFrameWidth = r.documentTabWidth()
+			return
+		}
 		opts := l.opts
 		opts.FontSize = l.tiny
 		r.tabLabel = measureLabel(e.block, opts, math.Inf(1))
@@ -311,12 +334,15 @@ func (l *layout) placeMessage(i int, e event, r *eventLayout) {
 	span := between(a.x, b.x)
 	if e.from == e.to {
 		span.right = geometry.turn + selfLabelGap + r.label.width
+		if l.model.settings.document {
+			span.right += l.messageInset + 4
+		}
 	} else {
 		if e.label.wrap || finite(l.room) {
-			r.label = l.reflow(e.label, max(1, math.Abs(geometry.to-geometry.from)-2*messageInset))
+			r.label = l.reflow(e.label, max(1, math.Abs(geometry.to-geometry.from)-2*l.messageInset))
 		}
 		if l.model.participants[e.to].createdAt == i {
-			span.include(interval{b.x - b.w/2, b.x + b.w/2})
+			span.include(b.bounds())
 		}
 	}
 	if r.numberWidth > 0 {
@@ -328,15 +354,25 @@ func (l *layout) placeMessage(i int, e event, r *eventLayout) {
 	r.span = span.inset(-2)
 }
 
+// Reserve exactly the same space that the side note will occupy.
+func (l *layout) noteSize(e event, r *eventLayout) (width, gap float64) {
+	width, gap = max(12, r.label.width+2*l.noteInset), noteGap
+	if l.model.settings.document && e.placement != noteOver {
+		gap += l.columns[e.from].w / 2
+		width += 12
+	}
+	return width, gap
+}
+
 func (l *layout) placeNote(e event, r *eventLayout) {
 	a, b := l.columns[e.from], l.columns[e.to]
-	width := max(12, r.label.width+2*l.noteInset)
+	width, gap := l.noteSize(e, r)
 	switch e.placement {
 	case noteLeft:
-		right := a.x + r.fromOffset - noteGap
+		right := a.x + r.fromOffset - gap
 		r.span = interval{right - width, right}
 	case noteRight:
-		left := a.x + r.toOffset + noteGap
+		left := a.x + r.toOffset + gap
 		r.span = interval{left, left + width}
 	case noteOver:
 		if e.from == e.to {
@@ -347,7 +383,12 @@ func (l *layout) placeNote(e event, r *eventLayout) {
 		if e.label.wrap || finite(l.room) {
 			r.label = l.reflow(e.label, max(1, span.width()-2*l.noteInset))
 		}
-		width = max(span.width(), r.label.width+2*l.noteInset)
+		width = r.label.width + 2*l.noteInset
+		if l.model.settings.document {
+			width = max(12, width)
+		} else {
+			width = max(span.width(), width)
+		}
 		r.span = interval{span.center() - width/2, span.center() + width/2}
 	}
 }

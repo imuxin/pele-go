@@ -9,6 +9,17 @@ import (
 	"github.com/imuxin/pele-go/scene"
 )
 
+// DocumentStyle selects page typography and family-specific ranking.
+// The zero value keeps the standalone renderer's layout.
+type DocumentStyle uint8
+
+const (
+	StateDocument DocumentStyle = iota + 1
+	FlowDocument
+	ClassDocument
+	EntityDocument
+)
+
 // Graph is a reusable, ordered diagram model. Swimlane makes each top-level
 // group a lane running the length of the graph in Direction.
 type Graph struct {
@@ -19,6 +30,7 @@ type Graph struct {
 	Swimlane      bool
 	Markdown      bool
 	WrappingWidth float64
+	Style         DocumentStyle
 }
 
 // Node is a labeled shape. Lines forms the first compartment below the label.
@@ -66,6 +78,9 @@ func (g Graph) Layout(opts scene.Options) (scene.Drawing, error) {
 		return scene.Drawing{}, err
 	}
 	l.place()
+	if g.Style == FlowDocument {
+		l.joinFlowInputs()
+	}
 	return l.draw()
 }
 
@@ -177,6 +192,7 @@ type relation struct {
 type layout struct {
 	opts      scene.Options
 	markdown  bool
+	style     DocumentStyle
 	wrapWidth float64
 	vertices  []vertex
 	levels    []level // indexed by vertex ID, with the root at zero
@@ -201,6 +217,7 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 	l := &layout{
 		opts:      opts,
 		markdown:  g.Markdown,
+		style:     g.Style,
 		wrapWidth: g.WrappingWidth,
 		vertices:  make([]vertex, 1+len(g.Groups)+len(g.Nodes)),
 		levels:    make([]level, 1+len(g.Groups)),
@@ -248,8 +265,16 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 		if defaultFill && !headerMode {
 			style.FillTransparency = 0.5
 		}
-		title := l.text(group.Label, opts.FontSize, 220)
+		titleSize := opts.FontSize
+		if l.style != 0 {
+			titleSize = math.Round(titleSize * .9)
+		}
+		title := l.text(group.Label, titleSize, 220)
 		padX, padTop, padBottom, headerH := clusterPadding(title, headerMode)
+		if l.style != 0 && headerMode && title.h > 0 {
+			headerH = max(28, title.h+12)
+			padX, padTop, padBottom = 16, headerH+16, 16
+		}
 		l.vertices[id] = vertex{
 			seq:       len(g.Nodes) + i,
 			title:     title,
@@ -299,6 +324,9 @@ func newLayout(g Graph, opts scene.Options) (*layout, error) {
 	}
 	defaultStyle := opts.DefaultEdgeStyle()
 	edgeFontSize := opts.FontSize * .875
+	if l.style != 0 {
+		edgeFontSize = math.Round(edgeFontSize)
+	}
 	for _, e := range g.Edges {
 		from, to := ids[e.From], ids[e.To]
 		if from == 0 || to == 0 {
@@ -374,6 +402,7 @@ func (l *layout) addRelation(e Edge, from, to int, size float64, defaultStyle st
 		explicitCurve: explicit,
 		loop:          from == to,
 	}
+	r.label.boxed = l.style != 0
 	l.relations = append(l.relations, r)
 	return nil
 }

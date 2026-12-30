@@ -80,8 +80,13 @@ func (l *layout) measureNode(n Node) vertex {
 	size := l.opts.FontSize
 	v := vertex{shape: shapeOf(n.Shape), title: l.text(n.Label, size, 200), note: n.Note}
 	w, h := v.title.w, v.title.h
+	table := (l.style == ClassDocument || l.style == EntityDocument) && v.shape == "rect"
 	addCompartment := func(lines []string) {
-		block := l.label(strings.Join(lines, "\n"), size, 200, n.LiteralCompartments)
+		font := size
+		if table {
+			font = math.Round(size * .875)
+		}
+		block := l.label(strings.Join(lines, "\n"), font, 200, n.LiteralCompartments)
 		v.compartments = append(v.compartments, block)
 		w = max(w, block.w)
 		h += block.h + 12
@@ -100,6 +105,11 @@ func (l *layout) measureNode(n Node) vertex {
 	}
 	blank := v.title.h == 0 && len(v.compartments) == 0
 	v.w, v.h = v.shape.size(v.contentW, v.contentH, blank)
+	if table {
+		v.measureTable(l.style, w)
+	} else if l.style != 0 && len(v.compartments) == 0 {
+		v.measureDocumentShape(w, h, blank)
+	}
 	fill, stroke := "surface", "border"
 	switch v.shape {
 	case "point", "fork":
@@ -112,10 +122,65 @@ func (l *layout) measureNode(n Node) vertex {
 		fill, stroke = "none", "none"
 	}
 	v.style = shapeStyle(n.Style, n.ID, fill, stroke)
+	if l.style != 0 && n.Style.Width == 0 {
+		v.style.Width = .75
+	}
 	if n.Href != "" {
 		v.style.Href = n.Href
 	}
 	return v
+}
+
+func (v *vertex) measureDocumentShape(w, h float64, blank bool) {
+	width, height := max(60, w+40), h+20
+	switch v.shape {
+	case "rect", "rounded", "stadium", "subroutine":
+		v.w, v.h = width, height
+	case "cylinder":
+		v.contentH = height
+		v.w, v.h = width, height+14
+	case "diamond":
+		// A square diamond must contain the entire multiline label.
+		side := max(64, w+64, w+h+12)
+		v.w, v.h = side, side
+	case "circle", "doublecircle":
+		side := math.Ceil(math.Hypot(width, height)) + 8
+		if v.shape == "doublecircle" {
+			side += 12
+		}
+		v.w, v.h = side, side
+	case "point", "final":
+		if blank {
+			v.w, v.h = 28, 28
+		}
+	case "parallelogram", "inv-parallelogram":
+		v.w, v.h = width+8, height
+	case "hexagon", "trapezoid", "inv-trapezoid":
+		v.w, v.h = width+20, height
+	case "asymmetric":
+		v.w, v.h = width+12, height
+	}
+}
+
+func (v *vertex) measureTable(style DocumentStyle, w float64) {
+	row, minWidth := 20.0, 120.0
+	v.headerH = max(32, v.title.h+14)
+	if style == EntityDocument {
+		row, minWidth = 22, 140
+		v.headerH = max(34, v.headerH)
+	}
+	v.w, v.h = max(minWidth, w+24), v.headerH
+	for i := range v.compartments {
+		b := &v.compartments[i]
+		b.h = max(b.h, row*float64(len(b.lines)))
+		v.h += b.h
+		if style == ClassDocument {
+			v.h += 8
+		}
+	}
+	if style == EntityDocument && len(v.compartments) == 0 {
+		v.h += row
+	}
 }
 
 func (s shape) size(w, h float64, blank bool) (float64, float64) {
@@ -219,7 +284,8 @@ func (s shape) span(w, h float64, sideways bool) float64 {
 	}
 }
 
-func (s shape) polygon(b frame) []scene.Point {
+func (v vertex) polygon() []scene.Point {
+	s, b := v.shape, v.frame
 	l, t, r, bot := b.x, b.y, b.x+b.w, b.y+b.h
 	c := b.center()
 	k := s.slant(b.h)
@@ -242,16 +308,16 @@ func (s shape) polygon(b frame) []scene.Point {
 	case "note":
 		points = []scene.Point{{X: l, Y: t}, {X: r - 12, Y: t}, {X: r, Y: t + 12}, {X: r, Y: bot}, {X: l, Y: bot}}
 	case "cylinder":
-		k := cylinderRadius(b)
-		points = append(cylinderArc(b, t+k, false), cylinderArc(b, bot-k, true)...)
+		k := v.cylinderRadius()
+		points = append(cylinderArc(b, t+k, k, false), cylinderArc(b, bot-k, k, true)...)
 	}
 	return points
 }
 
-func cylinderRadius(b frame) float64 { return min(12, b.h/5) }
+func (v vertex) cylinderRadius() float64 { return min(12, v.h/5, (v.h-v.contentH)/2) }
 
 // Sample the two halves so every backend draws and clips the same outline.
-func cylinderArc(b frame, y float64, lower bool) []scene.Point {
+func cylinderArc(b frame, y, radius float64, lower bool) []scene.Point {
 	const steps = 14
 	points := make([]scene.Point, steps+1)
 	for i := range points {
@@ -259,7 +325,7 @@ func cylinderArc(b frame, y float64, lower bool) []scene.Point {
 		if !lower {
 			a += math.Pi
 		}
-		points[i] = scene.Point{X: b.x + b.w/2*(1+math.Cos(a)), Y: y + cylinderRadius(b)*math.Sin(a)}
+		points[i] = scene.Point{X: b.x + b.w/2*(1+math.Cos(a)), Y: y + radius*math.Sin(a)}
 	}
 	return points
 }
@@ -311,7 +377,7 @@ func (v vertex) clipSide(p scene.Point, side int) scene.Point {
 		ratio := min(1, delta/max(1e-9, span))
 		along = center + sign*radius*math.Sqrt(max(0, 1-ratio*ratio))
 	default:
-		if polygon := v.shape.polygon(v.frame); len(polygon) > 0 {
+		if polygon := v.polygon(); len(polygon) > 0 {
 			along = polygonPort(polygon, fixed, horizontal, sign, along)
 		} else if r := v.shape.radius(v.frame); r > 0 {
 			crossCenter := c.X
@@ -375,14 +441,14 @@ func drawThemeRect(d *scene.Drawing, x, y, w, h float64, s scene.Style) {
 	d.Elements[len(d.Elements)-1].ThemeRadius = true
 }
 
-func (v vertex) draw(d *scene.Drawing) {
+func (v vertex) draw(d *scene.Drawing, style DocumentStyle) {
 	c := v.center()
 	line := scene.Style{Fill: "none", Stroke: v.style.Stroke, Width: v.style.Width}
 	switch {
 	case v.shape.elliptical():
 		d.Ellipse(c.X, c.Y, v.w/2, v.h/2, v.style)
 	default:
-		if points := v.shape.polygon(v.frame); len(points) > 0 {
+		if points := v.polygon(); len(points) > 0 {
 			d.Polygon(points, v.style)
 		} else if v.shape.usesThemeRadius() {
 			drawThemeRect(d, v.x, v.y, v.w, v.h, v.style)
@@ -401,7 +467,8 @@ func (v vertex) draw(d *scene.Drawing) {
 		}
 		d.Ellipse(c.X, c.Y, v.w/2-4, v.h/2-4, inner)
 	case "cylinder":
-		d.Polyline(cylinderArc(v.frame, v.y+cylinderRadius(v.frame), true), line)
+		k := v.cylinderRadius()
+		d.Polyline(cylinderArc(v.frame, v.y+k, k, true), line)
 	case "subroutine":
 		for _, x := range []float64{v.x + 8, v.x + v.w - 8} {
 			d.Polyline([]scene.Point{{X: x, Y: v.y}, {X: x, Y: v.y + v.h}}, line)
@@ -414,6 +481,10 @@ func (v vertex) draw(d *scene.Drawing) {
 	titleStyle := textStyle
 	if v.note != "" {
 		titleStyle.ID, titleStyle.Href, titleStyle.Internal = v.style.ID, v.note, true
+	}
+	if v.headerH > 0 && (style == ClassDocument || style == EntityDocument) {
+		v.drawTable(d, style, titleStyle, line)
+		return
 	}
 	if len(v.compartments) == 0 {
 		v.title.draw(d, c.X, c.Y-v.title.h/2, "middle", titleStyle)
@@ -428,5 +499,34 @@ func (v vertex) draw(d *scene.Drawing) {
 		d.Polyline([]scene.Point{left, right}, line)
 		section.draw(d, c.X-v.contentW/2+shapePadX, y+6, "start", textStyle)
 		y += section.h + 12
+	}
+}
+
+// Rows share the outer frame. Keep the title and each compartment centred
+// on its own line boxes, including empty attribute and method sections.
+func (v vertex) drawTable(d *scene.Drawing, style DocumentStyle, title, line scene.Style) {
+	if v.style.Fill == "surface" {
+		d.Rect(v.x, v.y, v.w, v.headerH, 0, scene.Style{Fill: "surface-alt", Stroke: "border", Width: .75, Class: "pele-table-header"})
+	}
+	title.Bold = true
+	v.title.draw(d, v.center().X, v.y+(v.headerH-v.title.h)/2, "middle", title)
+	y := v.y + v.headerH
+	if style == EntityDocument && len(v.compartments) == 0 {
+		size := min(11, math.Round(v.title.size*.875))
+		d.Label(v.center().X, (y+v.y+v.h)/2+size*.35, "(no attributes)", size, "middle", scene.Style{Class: "pele-er-empty", Fill: "muted", Italic: true, FillTransparency: .45})
+	}
+	for _, b := range v.compartments {
+		d.Polyline([]scene.Point{{X: v.x, Y: y}, {X: v.x + v.w, Y: y}}, line)
+		pad := 0.0
+		if style == ClassDocument {
+			pad = 4
+		}
+		body := scene.Style{Fill: title.Fill, Class: title.Class, Mono: true}
+		top := y + pad
+		if len(b.lines) > 0 {
+			top += (b.h/float64(len(b.lines)) - 1.3*b.size) / 2
+		}
+		b.draw(d, v.x+8, top, "start", body)
+		y += b.h + 2*pad
 	}
 }

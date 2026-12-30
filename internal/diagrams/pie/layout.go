@@ -26,6 +26,7 @@ type entryLayout struct {
 }
 
 type chartLayout struct {
+	document                  bool
 	title                     label
 	entries                   []entryLayout
 	legendWidth, legendHeight float64
@@ -49,8 +50,17 @@ func (m chart) Layout(opts scene.Options) (scene.Drawing, error) {
 		title: layoutLiteralLabel(m.title, opts, room), padding: opts.Padding,
 		small: max(1, math.Round(opts.FontSize*0.875)), legendPosition: m.legendPosition,
 	}
+	radius := defaultRadius
+	if m.document {
+		l.document = true
+		l.small = max(1, math.Round(opts.FontSize*.75))
+		radius = 110
+	}
 	l.measureEntries(m, opts, room)
-	l.size(defaultRadius, m.textPosition)
+	if m.document && l.legendHeight > 0 && opts.MaxWidth <= 0 {
+		l.legendWidth = max(122, l.legendWidth)
+	}
+	l.size(radius, m.textPosition)
 	if opts.MaxWidth > 0 && l.width > opts.MaxWidth {
 		if l.legendPosition == "left" || l.legendPosition == "right" {
 			l.legendPosition = "bottom"
@@ -86,6 +96,7 @@ func (l *chartLayout) measureEntries(m chart, opts scene.Options, room float64) 
 		if entry.share*100 >= 1 {
 			entry.percent = strconv.Itoa(int(math.Round(entry.share*100))) + "%"
 			entry.percentWidth = opts.Measure(entry.percent)
+
 		}
 		if l.legendPosition != "none" {
 			text := s.label
@@ -94,6 +105,9 @@ func (l *chartLayout) measureEntries(m chart, opts scene.Options, room float64) 
 			}
 			entry.legend = layoutLabel(text, opts, room-swatch-8)
 			entry.rowHeight = max(26, entry.legend.height+8)
+			if m.document {
+				entry.rowHeight = max(24, entry.legend.height+4)
+			}
 			l.legendWidth = max(l.legendWidth, swatch+8+entry.legend.width)
 			l.legendHeight += entry.rowHeight
 		}
@@ -101,16 +115,20 @@ func (l *chartLayout) measureEntries(m chart, opts scene.Options, room float64) 
 	}
 }
 
-func (e entryLayout) outside(radius, textPosition float64) bool {
+func (l *chartLayout) outside(e entryLayout, radius, textPosition float64) bool {
+	padding := 6.0
+	if l.document {
+		padding = 0
+	}
 	chord := 2 * radius * textPosition * math.Sin(e.share*math.Pi)
-	return e.percent != "" && e.share < 0.5 && chord < e.percentWidth+6
+	return e.percent != "" && e.share < 0.5 && chord < e.percentWidth+padding
 }
 
 func (l *chartLayout) size(radius, textPosition float64) {
 	l.radius = radius
 	var margin float64
 	for _, e := range l.entries {
-		if e.outside(radius, textPosition) {
+		if l.outside(e, radius, textPosition) {
 			margin = max(margin, outsideGap+max(e.percentWidth, l.small)/2)
 		}
 	}
@@ -135,6 +153,9 @@ func (l *chartLayout) size(radius, textPosition float64) {
 
 func (l chartLayout) titleHeight() float64 {
 	if l.title.height > 0 {
+		if l.document {
+			return max(36, l.title.height+10)
+		}
 		return l.title.height + 16
 	}
 	return 0
@@ -145,7 +166,7 @@ func (l chartLayout) draw(m chart) scene.Drawing {
 	if d.Title == "" {
 		d.Title = m.title
 	}
-	l.title.draw(&d, l.width/2, l.padding, "middle", scene.Style{Fill: "fg", Class: "pele-title"})
+	l.title.draw(&d, l.width/2, l.padding, "middle", scene.Style{Fill: "fg", Class: "pele-title", Bold: l.document})
 	cx, cy, lx, ly := l.positions()
 	l.drawSlices(&d, cx, cy, m.textPosition, m.donutHole*l.radius)
 	if l.legendHeight > 0 {
@@ -189,7 +210,8 @@ func (l chartLayout) positions() (cx, cy, lx, ly float64) {
 func (l chartLayout) drawSlices(d *scene.Drawing, cx, cy, textPosition, inner float64) {
 	var angle float64
 	for _, e := range l.entries {
-		if e.percent == "" {
+		// A slice too small for a percentage still contributes its arc.
+		if e.share <= 0 || (!l.document && e.percent == "") {
 			continue
 		}
 		end := angle + e.share*turn
@@ -215,6 +237,9 @@ func (l chartLayout) drawSlices(d *scene.Drawing, cx, cy, textPosition, inner fl
 	angle = 0
 	for _, e := range l.entries {
 		if e.percent == "" {
+			if l.document {
+				angle += e.share * turn
+			}
 			continue
 		}
 		halfArc := e.share * math.Pi
@@ -222,7 +247,7 @@ func (l chartLayout) drawSlices(d *scene.Drawing, cx, cy, textPosition, inner fl
 		angle += 2 * halfArc
 		position := point(cx, cy, mid, l.radius*textPosition)
 		fill := "bg"
-		if e.outside(l.radius, textPosition) {
+		if l.outside(e, l.radius, textPosition) {
 			fill = "fg"
 			rim := l.radius + outsideGap
 			for attempt := 0; attempt < 360; attempt++ {
@@ -240,7 +265,7 @@ func (l chartLayout) drawSlices(d *scene.Drawing, cx, cy, textPosition, inner fl
 			}
 			placed = append(placed, placedLabel{position.X, position.Y, e.percentWidth})
 		}
-		d.Label(position.X, position.Y+l.small*0.35, e.percent, l.small, "middle", scene.Style{Fill: fill, Class: "pele-slice-label"})
+		d.Label(position.X, position.Y+l.small*0.35, e.percent, l.small, "middle", scene.Style{Fill: fill, Class: "pele-slice-label", Bold: l.document})
 	}
 }
 

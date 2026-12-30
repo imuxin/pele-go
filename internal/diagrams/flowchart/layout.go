@@ -86,10 +86,10 @@ func (m model) paint(d *scene.Drawing, assets map[string]assetSpace, opts scene.
 				el = edge.moveMarker(el)
 				el.Style.Class = "pele-marker"
 			}
-		} else if owner == "" && el.Style.ID == "" {
+		} else if el.Style.ID == "" && (owner == "" || owner == "pele-edge-label-bg") {
 			// The shared graph emits each edge label's background followed by
 			// its text, in the same order as the nonempty edge labels.
-			if el.Kind == "rect" && el.Style.Fill == "bg" && el.Style.Stroke == "none" && labelIndex < len(m.edgeLabels) {
+			if el.Kind == "rect" && el.Style.Fill == "bg" && (el.Style.Stroke == "none" || owner == "pele-edge-label-bg") && labelIndex < len(m.edgeLabels) {
 				label = m.edgeLabels[labelIndex]
 				labelIndex++
 				el.Style.Class = "pele-edge-label-bg"

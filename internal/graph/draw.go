@@ -94,7 +94,7 @@ func (l *layout) draw() (scene.Drawing, error) {
 	// 3. Nodes (drawn on top of edges and casings).
 	for _, v := range l.vertices[len(l.levels):] {
 		if v.laneEndpoint == 0 {
-			v.draw(&d)
+			v.draw(&d, l.style)
 		}
 	}
 
@@ -132,7 +132,7 @@ func (l *layout) draw() (scene.Drawing, error) {
 
 	// 5. Cluster titles (muted on default theme fills; fg on custom fills).
 	for _, tp := range titles {
-		titleStyle := scene.Style{Fill: "muted", Class: tp.v.style.Class}
+		titleStyle := scene.Style{Fill: "muted", Class: tp.v.style.Class, Bold: l.style != 0}
 		if tp.v.style.InkAgainst != "" || !isDefaultClusterFill(tp.v.style.Fill) {
 			titleStyle.Fill = "fg"
 			titleStyle.InkAgainst = tp.v.style.InkAgainst
@@ -228,7 +228,16 @@ func (l *layout) drawRelation(
 			toRoom := r.endLabel.endLabelRoom(r.end.reach())
 			extraReach = max(fromRoom.X, fromRoom.Y, toRoom.X, toRoom.Y) + adjacentLoopRoom[r.from]
 		}
-		ep, labelAt = buildLoopPath(v, k, sideways, r.curve, r.start.trim(), r.end.trim(), extraReach, hasEndLabel, r.label.w, r.label.h)
+		if l.compactLoop(r) {
+			x, y := v.x, v.center().Y
+			spread := v.h / 6
+			rail := x - 10 - 12*float64(k)
+			labelAt = scene.Point{X: rail - r.label.w/2 - 10, Y: y}
+			route := []float64{x, y - spread, 1, rail, y - spread, 1, rail, y + spread, 1, x, y + spread, 1}
+			ep = routePath(route, r.curve, r.start.trim(), r.end.trim(), 0, 0, 0, 0)
+		} else {
+			ep, labelAt = buildLoopPath(v, k, sideways, r.curve, r.start.trim(), r.end.trim(), extraReach, hasEndLabel, r.label.w, r.label.h)
+		}
 	} else {
 		if len(r.route) < 6 {
 			return labels, drawnSamples
@@ -315,6 +324,10 @@ func (l *layout) drawRelation(
 	} else {
 		d.Polyline(ep.points(), style)
 	}
+	// Keep the marker legible against a fine line at preview scale.
+	if l.style == FlowDocument && r.style.Stroke == "" {
+		style.Stroke = "muted"
+	}
 	r.start.drawDir(d, scene.Point{X: ep.sx, Y: ep.sy}, ep.sdx, ep.sdy, style)
 	r.end.drawDir(d, scene.Point{X: ep.ex, Y: ep.ey}, ep.edx, ep.edy, style)
 	return labels, drawnSamples
@@ -337,12 +350,18 @@ func (l *layout) padDrawing(d *scene.Drawing) bool {
 			continue
 		}
 		stroke := e.Style.Width / 2
-		if e.Style.Stroke == "none" {
+		if e.Style.Stroke == "none" || l.style != 0 && stroke <= .5 && l.opts.Padding >= 1 {
 			stroke = 0
 		}
 		switch e.Kind {
 		case "rect":
 			b.include(e.X, e.Y, e.W, e.H, stroke)
+			// A document reserves a label track at the trailing edge.
+			// Keep the full layout budget out of compact measurements.
+			if e.Style.Class == "pele-edge-label-bg" && l.opts.MaxWidth == 0 && !l.levels[0].direction.horizontal &&
+				(l.style == FlowDocument || l.style == StateDocument) {
+				b.maxX = max(b.maxX, e.X+e.W/2+60)
+			}
 		case "ellipse":
 			b.include(e.X-e.W, e.Y-e.H, 2*e.W, 2*e.H, stroke)
 		case "polyline", "polygon":
@@ -413,4 +432,9 @@ func (l *layout) padDrawing(d *scene.Drawing) bool {
 		}
 	}
 	return true
+}
+
+func (l *layout) compactLoop(r relation) bool {
+	v := l.vertices[r.from]
+	return (l.style == FlowDocument || l.style == StateDocument) && r.curve == curveOrthogonal && !l.vertexDirection(r.from).horizontal && (v.shape == "rect" || v.shape == "rounded") && r.startLabel.h == 0 && r.endLabel.h == 0
 }

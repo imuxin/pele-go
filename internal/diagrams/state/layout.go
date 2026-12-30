@@ -26,9 +26,16 @@ type layoutPlan struct {
 
 func (d *diagram) Layout(opts scene.Options) (scene.Drawing, error) {
 	plan := layoutPlan{
-		graph: graph.Graph{Direction: d.root.direction, Markdown: true}, ids: make(map[*state]string, len(d.states)),
+		graph: graph.Graph{
+			Direction: d.root.direction, Markdown: true,
+			WrappingWidth: d.wrappingWidth,
+		},
+		ids:       make(map[*state]string, len(d.states)),
 		regionIDs: make(map[*region]string), noteGroups: make(map[*state]string),
 		verticalBar: make(map[string]bool), textPaint: make(map[string]string),
+	}
+	if d.document {
+		plan.graph.Style = graph.StateDocument
 	}
 	plan.compile(d)
 	out, err := plan.graph.Layout(opts)
@@ -147,12 +154,19 @@ func (p *layoutPlan) addState(s *state) {
 	shape, class := "rounded", "state-node"
 	if s.kind != "" {
 		shape, class = s.kind, "state-"+s.kind
-		if s.kind != "note" {
+		if s.kind == "choice" && p.graph.Style == graph.StateDocument {
+			shape = "rounded"
+			class += " state-node"
+		} else if s.kind != "note" {
 			name = ""
 		}
 	}
 	if s.kind == "end" {
 		shape = "final"
+		if p.graph.Style == graph.StateDocument && style.Stroke == "" {
+			style.Stroke = "fg"
+			style.Width = 1.5
+		}
 	}
 	if (s.kind == "fork" || s.kind == "join") && horizontal(s.parent.scope.direction) {
 		// The point reserves the ports across the width of a vertical bar.
@@ -196,8 +210,12 @@ func (p *layoutPlan) decorate(d *scene.Drawing) {
 			continue
 		case e.Style.Class == noteGroupClass:
 			continue
+		case p.graph.Style == graph.StateDocument && e.Kind == "rect" && hasClass(e.Style.Class, "state-node"):
+			e.R = 6
 		case e.Kind == "rect" && hasClass(e.Style.Class, "state-composite"):
-			e.R = 8
+			if p.graph.Style != graph.StateDocument {
+				e.R = 8
+			}
 			frames++
 		case e.Kind == "ellipse" && p.verticalBar[e.Style.ID]:
 			e.Kind, e.X, e.Y, e.W, e.H = "rect", e.X-6, e.Y-19, 12, 38

@@ -22,6 +22,7 @@ const labelEntity = `(?:&#[xX][0-9A-Fa-f]+|[&]?#(?:[0-9]+|[A-Za-z][A-Za-z0-9]*)|
 var labelEntities = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(labelEntity) })
 
 type textShapeKey struct {
+	bold bool
 	text string
 	size float32
 }
@@ -47,7 +48,7 @@ func newLabelShaper(font string) *labelShaper {
 
 // measure receives one decoded line from scene.Options.Measure.
 func (s *labelShaper) measure(text string, size float64) float64 {
-	w := s.shape(inlineText(text), float32(fontSize(size))).Width
+	w := s.shape(inlineText(text), float32(fontSize(size)), false).Width
 	return float64(w)
 }
 
@@ -66,7 +67,7 @@ func (s *labelShaper) lines(element scene.Element) []labelLine {
 		if text == "" {
 			continue
 		}
-		layout := s.shape(text, float32(size))
+		layout := s.shape(text, float32(size), element.Style.Bold)
 		if metrics := layout.Lines; len(metrics) > 0 {
 			line := metrics[0]
 			lines = append(lines, labelLine{
@@ -79,12 +80,16 @@ func (s *labelShaper) lines(element scene.Element) []labelLine {
 	return lines
 }
 
-func (s *labelShaper) shape(text string, size float32) *mygo.TextLayout {
-	key := textShapeKey{text: text, size: size}
+func (s *labelShaper) shape(text string, size float32, bold bool) *mygo.TextLayout {
+	key := textShapeKey{text: text, size: size, bold: bold}
 	if shaped := s.shaped[key]; shaped != nil {
 		return shaped
 	}
-	shaped := s.context.ShapeText(text, style.Of(style.Font(s.font), style.FontSize(size)), 0)
+	face := style.Of(style.Font(s.font), style.FontSize(size))
+	if bold {
+		face = style.Of(face, style.FontWeight(style.Bold))
+	}
+	shaped := s.context.ShapeText(text, face, 0)
 	s.shaped[key] = shaped
 	return shaped
 }

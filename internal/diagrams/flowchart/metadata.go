@@ -156,6 +156,9 @@ func (p *parser) applyMetadata(id string, fields map[string]metadataValue) error
 		return nil
 	}
 	n := p.addNode(id)
+	if _, label := fields["label"]; label || fields["shape"].text != "" {
+		p.declare(n)
+	}
 	if shape := fields["shape"]; shape.text != "" {
 		canonical := canonicalShape(shape.text)
 		if canonical == "" {

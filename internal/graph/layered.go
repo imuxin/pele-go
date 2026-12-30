@@ -37,15 +37,16 @@ const (
 )
 
 type lNode struct {
-	w, h  float64
-	kind  nodeKind
-	pin   int
-	hint  float64
-	key   float64
-	span  float64
-	x, y  float64
-	rank  int
-	grown bool
+	w, h     float64
+	kind     nodeKind
+	pin      int
+	hint     float64
+	key      float64
+	span     float64
+	x, y     float64
+	rank     int
+	grown    bool
+	decision bool
 }
 
 type lEdge struct {
@@ -67,16 +68,19 @@ type layeredGroups struct {
 }
 
 type layeredOptions struct {
-	nodeSep   float64
-	edgeSep   float64
-	rankSep   float64
-	portSep   float64
-	tracks    bool
-	straight  bool
-	apart     bool
-	headRoom  float64
-	groups    *layeredGroups
-	orderOnly bool
+	style       DocumentStyle
+	nodeSep     float64
+	edgeSep     float64
+	rankSep     float64
+	portSep     float64
+	tracks      bool
+	straight    bool
+	apart       bool
+	headRoom    float64
+	groups      *layeredGroups
+	orderOnly   bool
+	balance     bool
+	mirrorPorts bool
 }
 
 type layeredResult struct {
@@ -151,8 +155,8 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		}
 	}
 
-	orient(nodes, edges)
-	rank(nodes, edges, step)
+	orient(nodes, edges, opt.style)
+	rank(nodes, edges, step, opt.style)
 
 	edgeSpan := make([]int, m)
 	dummies := 0
@@ -295,7 +299,14 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 			if e.labelW > 0 {
 				labelRank = ra + (rb-ra)/2
 				if step == 2 && rb-ra >= 4 {
-					if (labelRank & 1) == 1 {
+					// Put the caption near the receiving state on a long
+					// transition, clear of intermediate composite states.
+					if opt.style == StateDocument {
+						labelRank = rb - step
+						if e.reversed {
+							labelRank = ra + step
+						}
+					} else if (labelRank & 1) == 1 {
 						if e.reversed {
 							labelRank++
 						} else {
@@ -443,6 +454,13 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 	order := make([]int, n)
 	pos := make([]int, n)
 
+	// When a short branch shares a layer with a captioned edge, leave
+	// room to align its last state nearer to the destination.
+	var short []shortBranch
+	if opt.style == StateDocument && step == 2 && opt.tracks {
+		short = shortBranches(nodes, edges, firstDummy, heads, w)
+	}
+
 	// Initial order: depth-first from the top so subtrees start out contiguous.
 	{
 		byRank := make([]int, n)
@@ -502,10 +520,34 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		copy(order[s:e], layer)
 		return true
 	}
-	for r := 0; r <= maxRank; r++ {
-		sortRank(r, func(v int) float64 { return key[v] })
+	loop := opt.style == FlowDocument && !opt.orderOnly && slices.ContainsFunc(edges, func(e lEdge) bool { return e.reversed })
+	balance := opt.balance && !loop && slices.ContainsFunc(nodes, func(n lNode) bool { return n.kind == kindStartPort })
+	wide, outer := false, false
+	if balance {
+		// At a two-way fork keep the spare channel outside both arms.
+		// A high-degree decision also needs the full rank for its exits.
+		for i, n := range nodes {
+			if !n.decision {
+				continue
+			}
+			degree := succStart[i+1] - succStart[i]
+			wide = wide || degree >= 7
+			outer = outer || degree == 2
+		}
 	}
-
+	if loop {
+		// Global hints cannot distinguish the two paths around a local loop.
+		orderFlowTracks(order, layerStart, nodes, edges, firstDummy, edgeSpan, step)
+	} else {
+		for r := 0; r <= maxRank; r++ {
+			sortRank(r, func(v int) float64 {
+				if balance && !wide {
+					return -key[v]
+				}
+				return key[v]
+			})
+		}
+	}
 	pinned := false
 	for i := range real {
 		if nodes[i].pin != 0 {
@@ -572,13 +614,46 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		grp: grp, groupParent: groupParent,
 	}
 
+	if !pinned && !opt.orderOnly {
+		switch opt.style {
+		case FlowDocument:
+			if balance {
+				g.balanceFlowInputs(edges, firstDummy, edgeSpan, step, wide || outer)
+			}
+			if !loop && (slices.Contains(kind, kindStartPort) || slices.Contains(kind, kindEndPort)) {
+				g.orderPairedInputs(step)
+			}
+		case ClassDocument, EntityDocument:
+			g.orderTables(step, opt.style, edgeSpan)
+		}
+		setPositions()
+	}
 	crossings, declared := 0, 0
 	if segments > 0 && maxRank > 0 {
 		crossings, declared = reduceCrossings(g, nodes)
 		setPositions()
 	}
+	if loop && !pinned && g.rightReturn(edges, step) && (step == 2 || !slices.Contains(kind, kindStartPort)) {
+		// Reflect whole ranks, preserving the original boundary order.
+		last := maxRank
+		if slices.Contains(kind, kindEndPort) {
+			last -= step
+		}
+		for r := 0; r <= last; r++ {
+			if fixed[r] == 0 {
+				slices.Reverse(g.band(r))
+			}
+		}
+		g.routeLoopInput(edges, firstDummy, edgeSpan)
+		setPositions()
+	}
 	if opt.orderOnly {
 		at := position(g, opt)
+		if opt.style == FlowDocument && opt.mirrorPorts {
+			for i := range at {
+				at[i] = -at[i]
+			}
+		}
 		for i := range real {
 			nodes[i].x = at[i]
 		}
@@ -614,6 +689,12 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		alignLabels(g, nodes, xs, free, opt, empty)
 		settle(g, nodes, xs, efk, etk, free, empty)
 		snap(g, xs, empty, opt)
+		if opt.style == FlowDocument && opt.tracks {
+			g.spreadDocumentExits(nodes, efk)
+			if loop {
+				g.spreadReturns(nodes, edges, etk)
+			}
+		}
 		for ei := range m {
 			if direct[ei] != 0 {
 				continue
@@ -629,7 +710,17 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		}
 	}
 
+	if opt.style == FlowDocument && opt.tracks {
+		alignFlowPorts(g, xs, edges, firstDummy, edgeSpan, opt)
+	}
 	alignPorts(g, xs, empty)
+	if opt.style == FlowDocument && opt.tracks && !opt.orderOnly {
+		g.spaceBoundaryPorts(xs, empty, opt)
+		g.alignBoundaryLabels(xs)
+	}
+	if (opt.style == ClassDocument || opt.style == EntityDocument) && !pinned && !opt.orderOnly {
+		g.anchorTables(xs, step)
+	}
 
 	onLine := make([]uint8, n)
 	if empty != nil && !opt.tracks {
@@ -724,6 +815,17 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		if r < startRanks || r >= maxRank-endRanks {
 			return opt.portSep / float64(step)
 		}
+		if opt.style != 0 && step == 2 && heads[r|1] != 0 {
+			// Leave space on both sides of a transition caption for its
+			// incoming and outgoing tracks, without stretching plain edges.
+			switch opt.style {
+			case ClassDocument:
+				return 55
+			case EntityDocument:
+				return 85
+			}
+			return 43
+		}
 		return opt.rankSep / float64(step)
 	}
 	gapUnder := make([]float64, maxRank+1)
@@ -768,6 +870,9 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 	margin, leastPitch, mostPitch := levelMargin, levelPitch, levelPitch
 	if opt.tracks {
 		margin, leastPitch, mostPitch = trackMargin, trackPitch, trackSpread
+		if opt.style == FlowDocument {
+			margin, leastPitch, mostPitch = levelPitch, levelPitch, levelPitch
+		}
 	}
 	below := make([]int, maxRank+1)
 	for r := range maxRank {
@@ -968,6 +1073,9 @@ func layered(nodes []lNode, edges []lEdge, opt layeredOptions) layeredResult {
 		}
 	}
 
+	for _, branch := range short {
+		branch.align(nodes, edges, g, xs, opt)
+	}
 	return layeredResult{width: maxX - minX, height: height}
 }
 
@@ -1724,3 +1832,5 @@ func pastLabels(g *lGraph, xs []float64, firstDummy, edgeSpan []int, clear float
 		}
 	}
 }
+
+func (g *lGraph) band(r int) []int { return g.order[g.layerStart[r]:g.layerStart[r+1]] }

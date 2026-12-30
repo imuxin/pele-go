@@ -58,7 +58,7 @@ func Parse(in syntax.Input) (scene.Model, error) {
 	if p.order == 0 {
 		return nil, header.error("Expected a class diagram statement.")
 	}
-	return p.model(in.Title, hideEmpty, !configured || hierarchical)
+	return p.model(in.Title, hideEmpty, !configured || hierarchical, section["style"] == "document")
 }
 
 type className struct{ id, typeArgs string }

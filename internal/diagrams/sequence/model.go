@@ -80,6 +80,7 @@ type event struct {
 }
 
 type settings struct {
+	document                                           bool
 	wrap, mirror, showNumbers, hideUnused, rightAngles bool
 	actorMargin, actorWidth, actorHeight               float64
 	messageGap, noteMargin, boxMargin, wrapWidth       float64
@@ -97,11 +98,22 @@ func readSettings(config map[string]any) settings {
 	hide, _ := section["hideUnusedParticipants"].(bool)
 	right, _ := section["rightAngles"].(bool)
 	align, _ := section["messageAlign"].(string)
+	document := section["style"] == "document"
+	gap := setting(section, "messageMargin", 35) - 21
+	if document {
+		// A standard document message occupies 14pt of text plus a 4pt gap.
+		gap = setting(section, "messageMargin", 40) - 18
+	}
+	width := 64.00
+	if document {
+		width = 80
+	}
 	return settings{
-		wrap: wrap, mirror: !hasMirror || mirror, showNumbers: show, hideUnused: hide, rightAngles: right,
-		actorMargin: setting(section, "actorMargin", 40), actorWidth: setting(section, "width", 64),
+		document: document,
+		wrap:     wrap, mirror: !hasMirror || mirror, showNumbers: show, hideUnused: hide, rightAngles: right,
+		actorMargin: setting(section, "actorMargin", 40), actorWidth: setting(section, "width", width),
 		actorHeight: setting(section, "height", 0), wrapWidth: setting(section, "width", 160),
-		messageGap: max(4, setting(section, "messageMargin", 35)-21),
+		messageGap: max(4, gap),
 		noteMargin: setting(section, "noteMargin", 10), boxMargin: setting(section, "boxMargin", 10),
 		messageAlign: align,
 	}

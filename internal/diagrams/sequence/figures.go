@@ -51,7 +51,7 @@ func (l *layout) drawParticipant(d *scene.Drawing, index int, y float64, footer 
 	if extra, ok := a.properties["class"].(string); ok {
 		class += " " + extra
 	}
-	style := scene.Style{Class: class, ID: id, Fill: "surface", Stroke: "border", Width: 1.5}
+	style := scene.Style{Class: class, ID: id, Fill: "surface", Stroke: "border", Width: l.lineWidth}
 	ink := scene.Style{Class: "pele-actor-label", Fill: "fg", ID: id + "-label"}
 	x := c.x
 	if figure(a.kind) {

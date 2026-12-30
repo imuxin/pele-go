@@ -72,9 +72,10 @@ type parser struct {
 
 type node struct {
 	graph.Node
-	style   appearance
-	classes []string
-	asset   asset
+	declaration *group
+	style       appearance
+	classes     []string
+	asset       asset
 }
 
 type edge struct {
@@ -218,6 +219,14 @@ func (p *parser) addNode(id string) *node {
 	return n
 }
 
+// A shaped node belongs to the group that declares it. An earlier bare
+// endpoint in another group is a forward reference, not a second vertex.
+func (p *parser) declare(n *node) {
+	if n.declaration == nil && len(p.open) > 0 {
+		n.declaration = p.open[len(p.open)-1]
+	}
+}
+
 func (p *parser) relation() error {
 	from, err := p.endpoints()
 	if err != nil {
@@ -277,6 +286,7 @@ func (p *parser) vertex() (string, error) {
 	if p.groupByID[id] == nil && (p.edgeByID[id] == nil || !metadata) {
 		n := p.addNode(id)
 		if shape != "" {
+			p.declare(n)
 			n.Shape, n.Label = shape, label
 		}
 	}

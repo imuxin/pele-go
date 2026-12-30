@@ -13,9 +13,7 @@ const (
 	activationWidth  = 10.0
 	activationStep   = 4.0
 	activationMin    = 12.0
-	messageInset     = 12.0
 	selfWidth        = 30.0
-	selfHeight       = 22.0
 	selfLabelGap     = 8.0
 	noteGap          = 10.0
 	centralRadius    = 4.0
@@ -68,18 +66,21 @@ func fitLayout(m *diagram, opts scene.Options, maxWidth float64) *layout {
 }
 
 type layout struct {
-	model                         *diagram
-	opts                          scene.Options
-	columns                       []column
-	visible                       []int
-	rows                          []eventLayout
-	boxes                         []boxLayout
-	bounds                        interval
-	title                         measuredLabel
-	room, small, tiny             float64
-	gap, actorWidth, actorInset   float64
-	noteInset, boxInset, noteOver float64
-	frameInset, frameNest         float64
+	model                                   *diagram
+	opts                                    scene.Options
+	columns                                 []column
+	visible                                 []int
+	rows                                    []eventLayout
+	boxes                                   []boxLayout
+	bounds                                  interval
+	title                                   measuredLabel
+	room, small, tiny                       float64
+	gap, actorWidth, actorInset             float64
+	noteInset, boxInset, noteOver           float64
+	frameInset, frameNest                   float64
+	messageInset, selfHeight, selfClearance float64
+	messageInk                              string
+	frameRadius, lineWidth                  float64
 }
 
 type column struct {
@@ -136,13 +137,19 @@ func planLayout(m *diagram, opts scene.Options, compact bool, room float64) *lay
 	l := &layout{
 		model: m, opts: opts, room: room, small: max(1, math.Round(opts.FontSize*0.875)), tiny: max(1, math.Round(opts.FontSize*0.75)),
 		gap: s.actorMargin, actorWidth: max(24, s.actorWidth), actorInset: 16,
-		noteInset: s.noteMargin, boxInset: s.boxMargin, noteOver: 16, frameInset: 20, frameNest: 10,
+		noteInset: s.noteMargin, boxInset: s.boxMargin, noteOver: 16, frameInset: 20, frameNest: 10, messageInset: 12,
+		selfHeight: 22, selfClearance: noteGap, messageInk: "fg", frameRadius: 4, lineWidth: 1.5,
 		columns: make([]column, len(m.participants)), rows: make([]eventLayout, len(m.events)), bounds: emptyInterval(),
+	}
+	if s.document {
+		l.messageInset, l.frameInset = 6, 10
+		l.selfHeight, l.selfClearance = 20, selfWidth
+		l.messageInk, l.frameRadius, l.lineWidth = "muted", 0, 1
 	}
 	if compact {
 		l.gap, l.actorWidth, l.actorInset = min(8, l.gap), min(48, l.actorWidth), 8
 		l.noteInset, l.boxInset, l.noteOver = min(6, l.noteInset), min(6, l.boxInset), 8
-		l.frameInset, l.frameNest = 12, 6
+		l.frameInset, l.frameNest = min(l.frameInset, 12), 6
 	}
 	titleRoom := l.room
 	if m.title.wrap {

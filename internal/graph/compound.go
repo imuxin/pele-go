@@ -36,6 +36,7 @@ type cNode struct {
 	w, h        float64
 	parent      int
 	isGroup     bool
+	decision    bool
 	hasDir      bool
 	dir         direction
 	padX        float64
@@ -768,6 +769,11 @@ func compoundLayout(nodes []cNode, edges []cEdge, rootDir direction, opt layered
 		flatOpt := opt
 		flatOpt.groups = &layeredGroups{of: of, parent: parent}
 		flatOpt.orderOnly = true
+		// A port fan from distinct sources must keep the same handedness
+		// on both sides of the boundary, including the flat order hints.
+		if opt.style == FlowDocument {
+			flatOpt.mirrorPorts = hasSplitExits(order)
+		}
 		flatRes := layered(lnodes, ledges, flatOpt)
 		flatCrossings = min(flatRes.crossings, flatRes.declared)
 		sum := make([]float64, n)
@@ -840,6 +846,7 @@ func compoundLayout(nodes []cNode, edges []cEdge, rootDir direction, opt layered
 			if keyed {
 				ln.key = key[item]
 			}
+			ln.decision = nd.decision
 			lnodes = append(lnodes, ln)
 		}
 		held := func(item, ei int, out bool) bool {
@@ -945,8 +952,14 @@ func compoundLayout(nodes []cNode, edges []cEdge, rootDir direction, opt layered
 		ledges []lEdge
 		size   layeredResult
 	}
+	var balanced map[int]bool
 	laid := make(map[int][]cachedLevel)
 	layOut := func(lv *cLevel, lnodes []lNode, ledges []lEdge) ([]lNode, []lEdge, layeredResult) {
+		if balanced[lv.id] {
+			alt := opt
+			alt.balance = true
+			return lnodes, ledges, layered(lnodes, ledges, alt)
+		}
 		if !ordered {
 			return lnodes, ledges, layered(lnodes, ledges, opt)
 		}
@@ -1013,8 +1026,8 @@ func compoundLayout(nodes []cNode, edges []cEdge, rootDir direction, opt layered
 				continue
 			}
 			lnodes, ledges, _ := build(lv, false)
-			orient(lnodes, ledges)
-			rank(lnodes, ledges, 1)
+			orient(lnodes, ledges, opt.style)
+			rank(lnodes, ledges, 1, opt.style)
 			start := startSideOf(lv.dir)
 			for i, le := range lv.edges {
 				e := edges[le.e]
@@ -1364,6 +1377,21 @@ func compoundLayout(nodes []cNode, edges []cEdge, rootDir direction, opt layered
 					total = restoreSnapshot(first, nodes, edges, order)
 				}
 			}
+		}
+	}
+
+	// A perfectly straight boundary edge can still push entire clusters
+	// apart. Try one balanced placement for a multi-input join and keep
+	// it only if it saves space without introducing more crossings.
+	if opt.style == FlowDocument && keyed {
+		balanced = flowJoinLevels(order, nodes, edges)
+	}
+	if len(balanced) > 0 {
+		first := takeSnapshot(nodes, edges, order, total)
+		before := routeCrossings(nodes, edges, style)
+		place()
+		if total.width*total.height >= first.total.width*first.total.height || routeCrossings(nodes, edges, style) > before {
+			total = restoreSnapshot(first, nodes, edges, order)
 		}
 	}
 

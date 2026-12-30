@@ -40,11 +40,27 @@ func (l *layout) layoutOptions() layeredOptions {
 		straight = allLinear
 	}
 
+	nodeSep, edgeSep, portSep := defaultNodeSep, defaultEdgeSep, defaultPortSep
+	if l.style != 0 {
+		edgeSep = 6
+	}
+	if l.style == FlowDocument || l.style == StateDocument {
+		// Header and frame insets already clear the boundary ports.
+		nodeSep, portSep = 28, 0
+	}
+	rankSep := defaultRankSep
+	switch l.style {
+	case ClassDocument:
+		nodeSep, rankSep = 40, 60
+	case EntityDocument:
+		nodeSep = 70
+	}
 	return layeredOptions{
-		nodeSep:  defaultNodeSep,
-		edgeSep:  defaultEdgeSep,
-		rankSep:  defaultRankSep,
-		portSep:  defaultPortSep,
+		style:    l.style,
+		nodeSep:  nodeSep,
+		edgeSep:  edgeSep,
+		rankSep:  rankSep,
+		portSep:  portSep,
 		tracks:   tracks,
 		straight: straight,
 		headRoom: arrow.trim(),
@@ -158,6 +174,7 @@ func (l *layout) placeComponent(comp graphComponent, opt layeredOptions) (float6
 			h:         v.h,
 			parent:    -1,
 			isGroup:   isGroup,
+			decision:  l.style == FlowDocument && v.shape == "diamond",
 			hasDir:    v.hasDir,
 			dir:       v.dir,
 			padX:      v.padX,
@@ -206,8 +223,8 @@ func (l *layout) placeComponent(comp graphComponent, opt layeredOptions) (float6
 			minlen: r.minLen,
 		}
 		if r.label.h > 0 {
-			ce.labelW = r.label.w + 12
-			ce.labelH = r.label.h + 4
+			box := r.label.labelBox(scene.Point{})
+			ce.labelW, ce.labelH = box.w+2, box.h
 		}
 		d := l.vertexDirection(r.from)
 		var startCross, endCross float64
@@ -233,6 +250,22 @@ func (l *layout) placeComponent(comp graphComponent, opt layeredOptions) (float6
 		}
 		cedges[i] = ce
 	}
+	// For an isolated chain, padDrawing can size the actual loop on
+	// the left instead of reserving unused space on both sides.
+	singleChain := len(comp.vertices) == len(l.vertices)-1 && len(comp.relations) == len(comp.vertices)
+	if singleChain {
+		in, out := make([]bool, len(cnodes)), make([]bool, len(cnodes))
+		for _, e := range cedges {
+			if e.src == e.dst {
+				continue
+			}
+			if in[e.dst] || out[e.src] {
+				singleChain = false
+				break
+			}
+			in[e.dst], out[e.src] = true, true
+		}
+	}
 	loopCount := make([]int, len(comp.vertices))
 	for i, ri := range comp.relations {
 		r := l.relations[ri]
@@ -244,6 +277,9 @@ func (l *layout) placeComponent(comp graphComponent, opt layeredOptions) (float6
 		d := l.vertexDirection(r.from)
 		k := loopCount[src]
 		loopCount[src]++
+		if singleChain && l.compactLoop(r) {
+			continue
+		}
 		reach := loopBaseReach + float64(k)*8
 		if r.startLabel.h > 0 || r.endLabel.h > 0 {
 			extra := max(ce.startCross, ce.endCross, ce.startLead, ce.endLead) + adjacentCross[src]

@@ -4,16 +4,19 @@ import (
 	"math"
 	"strings"
 
+	"github.com/imuxin/pele-go/internal/graph"
 	"github.com/imuxin/pele-go/scene"
 )
 
 const columnGap = 8.0
 
 type attributeTable struct {
-	rows    map[string]attributeRow
-	columns [4]float64
-	width   float64
-	rich    bool
+	rows       map[string]attributeRow
+	columns    [4]float64
+	width      float64
+	rich       bool
+	document   bool
+	badgeWidth float64
 }
 
 func (m diagram) measureTables(opts scene.Options) (map[string]attributeTable, scene.Options) {
@@ -33,6 +36,17 @@ func (m diagram) measureTables(opts scene.Options) (map[string]attributeTable, s
 			continue
 		}
 		table := measureTable(view.rows, opts)
+		if m.graph.Style == graph.EntityDocument {
+			table.document = true
+			if table.columns[2] > 0 {
+				end := table.width
+				if table.columns[3] > 0 {
+					end = table.columns[3] - columnGap
+				}
+				table.badgeWidth = end - table.columns[2] + 6
+				table.width += 6
+			}
+		}
 		tables[key] = table
 		if !table.rich && table.width <= limit {
 			for row := range table.rows {
@@ -93,6 +107,9 @@ func (t attributeTable) appendCells(elements []scene.Element, label, box scene.E
 		label.Text = strings.ReplaceAll(label.Text, "\t", " ")
 		return append(elements, label)
 	}
+	if t.document && row[3] == "" {
+		return t.documentRow(elements, row, label, box)
+	}
 	classes := [...]string{"pele-er-type", "pele-er-name", "pele-er-keys", "pele-er-comment"}
 	for i, text := range row {
 		if text == "" {
@@ -105,4 +122,30 @@ func (t attributeTable) appendCells(elements []scene.Element, label, box scene.E
 		elements = append(elements, cell)
 	}
 	return elements
+}
+
+// Keep names flush right, preserving the original column layout for
+// commented, wrapped and rich rows which need additional space.
+func (t attributeTable) documentRow(elements []scene.Element, row attributeRow, label, box scene.Element) []scene.Element {
+	d := scene.Drawing{Elements: elements}
+	x := label.X
+	if key := row[2]; key != "" {
+		size := label.Size * .82
+		w := t.badgeWidth
+		cy := label.Y - label.Size*.35
+		h := size + 5
+		d.Rect(x-2, cy-h/2, w, h, 2, scene.Style{Class: "pele-er-key-badge", Fill: "border", FillTransparency: .5})
+		d.Label(x-2+w/2, cy+size*.35, key, size, "middle", scene.Style{Class: label.Style.Class + " pele-er-keys", Fill: "muted", Bold: true})
+		x += w + 6
+	}
+	typ := label
+	typ.Text, typ.X = row[0], x
+	typ.Style.Class += " pele-er-type"
+	if typ.Style.Fill == "fg" {
+		typ.Style.Fill = "muted"
+	}
+	name := label
+	name.Text, name.Anchor, name.X = row[1], "end", box.X+box.W-8
+	name.Style.Class += " pele-er-name"
+	return append(d.Elements, typ, name)
 }

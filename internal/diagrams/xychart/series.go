@@ -40,6 +40,13 @@ func (l layout) drawBars(d, labels *scene.Drawing, data []datum, m chart, color 
 	a := l.area
 	base := l.values.fraction(l.values.clamp(0))
 	thickness := span * 0.7 / float64(l.bars)
+	style := scene.Style{Fill: color, Stroke: "none", Class: "pele-series pele-bars"}
+	radius := 0.0
+	if m.settings.document {
+		thickness = min(40, thickness)
+		style.Stroke, style.Width, style.FillTransparency = color, min(1.5, thickness/2), .75
+		radius = 8
+	}
 	var gap float64
 	if l.bars > 1 {
 		gap = min(2, thickness*0.2)
@@ -51,9 +58,9 @@ func (l layout) drawBars(d, labels *scene.Drawing, data []datum, m chart, color 
 		c := l.position(m.x, i, len(data))
 		start, end := a.point(c, min(base, v)), a.point(c, max(base, v))
 		if a.horizontal {
-			d.Rect(start.X, start.Y+offset-breadth/2, end.X-start.X, breadth, 0, scene.Style{Fill: color, Stroke: "none", Class: "pele-series pele-bars"})
+			d.Rect(start.X, start.Y+offset-breadth/2, end.X-start.X, breadth, min(radius, breadth/2, (end.X-start.X)/2), style)
 		} else {
-			d.Rect(end.X+offset-breadth/2, end.Y, breadth, start.Y-end.Y, 0, scene.Style{Fill: color, Stroke: "none", Class: "pele-series pele-bars"})
+			d.Rect(end.X+offset-breadth/2, end.Y, breadth, start.Y-end.Y, min(radius, breadth/2, (start.Y-end.Y)/2), style)
 		}
 		if m.settings.showValues {
 			p := a.point(c, v)

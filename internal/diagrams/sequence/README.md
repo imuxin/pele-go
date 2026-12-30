@@ -4,6 +4,12 @@
 
 每次 `Layout` 独立测量文本、确定生命线间距，再沿事件顺序放置图元。`scene.Options.MaxWidth` 可触发间距收缩与文本换行，参与者、箭头和嵌套框需要的最小几何空间可能超过指定宽度。相同的模型、选项和测量结果生成相同的绘图。
 
+## 文档样式
+
+宿主可通过 `pele.Options.Config` 将 `sequence.style` 设为 `"document"`。此扩展让跨列注释按文字宽度居中，使用折角标注，把分组名称与说明放在同一个标题栏，按参与者列和嵌套内容的范围绘制分组边框。消息、注释和分组按相邻事件留出间距。默认样式保持不变。
+
+`mirrorActors` 和 `rightAngles` 仍然独立控制底部参与者与自调用转角。宿主提供的初始配置可由源码中的配置覆盖。
+
 ## 兼容范围
 
 - 支持 `sequence` 下的 `width`、`height`、`actorMargin`、`messageMargin`、`noteMargin`、`boxMargin`、`messageAlign`、`mirrorActors`、`rightAngles`、`hideUnusedParticipants`、`showSequenceNumbers` 和 `wrap`，以及 `wrap:`、`nowrap:` 标签前缀。参与者配置 `@{...}` 支持 JSON 与简单 YAML 键值形式的 `type` 和 `alias`。

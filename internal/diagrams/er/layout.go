@@ -1,6 +1,7 @@
 package er
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -70,7 +71,12 @@ func (p *parser) model(title string) diagram {
 }
 
 func (m diagram) Layout(opts scene.Options) (scene.Drawing, error) {
-	tables, opts := m.measureTables(opts)
+	tableOpts := opts
+	if m.graph.Style == graph.EntityDocument {
+		tableOpts.FontSize = math.Round(opts.FontSize * .875)
+	}
+	tables, tableOpts := m.measureTables(tableOpts)
+	opts.Measurer = tableOpts.Measurer
 	g := m.graph
 	var adjusted []graph.Node
 	for i, node := range g.Nodes {

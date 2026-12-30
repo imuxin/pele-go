@@ -157,7 +157,7 @@ func (l *layout) placeSwimlanes(opt layeredOptions) {
 		relForEdge = append(relForEdge, ri)
 	}
 
-	orient(lnodes, ledges)
+	orient(lnodes, ledges, 0)
 	rankSwimlaneRoots(lnodes, ledges)
 
 	maxRank := 0

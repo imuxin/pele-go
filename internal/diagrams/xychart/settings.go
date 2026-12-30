@@ -7,6 +7,7 @@ import (
 )
 
 type settings struct {
+	document                                      bool
 	width, height                                 float64
 	horizontal, showTitle, showLegend, showValues bool
 	x, y                                          axisSettings
@@ -28,6 +29,7 @@ func readSettings(config map[string]any, orientation string) settings {
 	vars, _ := config["themeVariables"].(map[string]any)
 	colors, _ := vars["xyChart"].(map[string]any)
 	return settings{
+		document:   view["style"] == "document",
 		width:      dimension(view["width"], 700),
 		height:     dimension(view["height"], 500),
 		horizontal: orientation == "horizontal",

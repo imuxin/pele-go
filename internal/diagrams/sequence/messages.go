@@ -82,26 +82,32 @@ func (p *timeline) message(index int, e event) {
 
 func (p *timeline) messageLine(index int, e event, r eventLayout, g pathX, ink, id string) (depart, arrive float64) {
 	l := p.layout
-	style := stroke("pele-edge pele-message", ink)
-	style.ID = id
+	if l.model.settings.document && !e.arrow.atEnd && !e.arrow.atStart && e.arrow.head == noHead {
+		e.arrow.atEnd, e.arrow.head = true, openHead
+	}
+	style := scene.Style{Class: "pele-edge pele-message", ID: id, Fill: "none", Stroke: ink, Width: l.lineWidth}
 	if e.arrow.dashed {
-		style.Dash = []float64{4, 4}
+		style.Dash = l.dashes()
 	}
 	label := r.label
+	marker := scene.Style{Class: "pele-marker", Fill: "none", Stroke: ink, Width: l.lineWidth}
+	if l.model.settings.document && ink == "line" {
+		marker.Stroke = "muted"
+	}
 	if e.from == e.to {
 		style.Class += " pele-self-message"
-		lead := max(0, (label.height-selfHeight)/2)
+		lead := max(0, (label.height-l.selfHeight)/2)
 		if e.number != "" {
 			lead = max(lead, p.numberHeight()/2)
 		}
-		top := p.y + l.model.settings.messageGap + lead
-		bottom := top + selfHeight
+		top := p.y + lead
+		bottom := top + l.selfHeight
 		mid := (top + bottom) / 2
 		labelX := g.turn + selfLabelGap
 		p.foreground.Polyline(selfPath(g, e.arrow, top, bottom, l.model.settings.rightAngles), style)
-		e.arrow.drawHeads(&p.foreground, g, top, bottom, true, ink, id)
+		e.arrow.drawHeads(&p.foreground, g, top, bottom, true, marker, id)
 		label.draw(&p.foreground, labelX, mid-label.height/2, "start", scene.Style{
-			Fill: scene.InkOn(p.background(interval{labelX, labelX + label.width}), "fg"), Class: "pele-edge-label", ID: id + "-label",
+			Fill: scene.InkOn(p.background(interval{labelX, labelX + label.width}), l.messageInk), Class: "pele-edge-label", ID: id + "-label",
 		})
 		p.y = max(bottom, mid+label.height/2)
 		return top, bottom
@@ -115,11 +121,11 @@ func (p *timeline) messageLine(index int, e event, r eventLayout, g pathX, ink, 
 	if creating {
 		lead = max(lead, creationCenter(l.model.participants[e.to].kind, b.h))
 	}
-	y := p.y + l.model.settings.messageGap + lead
+	y := p.y + lead
 	from := g.from + g.direction*e.arrow.startTrim()
 	to := g.to - g.direction*e.arrow.endTrim()
 	p.foreground.Polyline([]scene.Point{{X: from, Y: y}, {X: to, Y: y}}, style)
-	e.arrow.drawHeads(&p.foreground, g, y, y, false, ink, id)
+	e.arrow.drawHeads(&p.foreground, g, y, y, false, marker, id)
 	p.messageLabel(r.label, between(g.from, g.to), y-r.label.height-4, id)
 	p.y = y
 	if creating {
@@ -168,38 +174,38 @@ func (h arrowHead) trim() float64 {
 	return 0
 }
 
-func (a arrow) drawHeads(d *scene.Drawing, g pathX, depart, arrive float64, self bool, ink, id string) {
+func (a arrow) drawHeads(d *scene.Drawing, g pathX, depart, arrive float64, self bool, marker scene.Style, id string) {
 	side := -g.direction
 	if a.bottom {
 		side = -side
 	}
 	if a.atStart {
-		a.head.draw(d, g.from, depart, -g.direction, side, ink, id+"-start")
+		a.head.draw(d, g.from, depart, -g.direction, side, marker, id+"-start")
 	}
 	if a.atEnd {
 		if self {
-			a.head.draw(d, g.to, arrive, -1, -side, ink, id+"-end")
+			a.head.draw(d, g.to, arrive, -1, -side, marker, id+"-end")
 		} else {
-			a.head.draw(d, g.to, arrive, g.direction, side, ink, id+"-end")
+			a.head.draw(d, g.to, arrive, g.direction, side, marker, id+"-end")
 		}
 	}
 }
 
-func (h arrowHead) draw(d *scene.Drawing, x, y, direction, side float64, ink, id string) {
-	style := stroke("pele-marker", ink)
+func (h arrowHead) draw(d *scene.Drawing, x, y, direction, side float64, style scene.Style, id string) {
 	style.ID = id
 	tip := scene.Point{X: x, Y: y}
 	base := x - direction*headLength
 	switch h {
 	case filledHead, halfHead:
-		style.Fill, style.Stroke = ink, "none"
-		low := y + 4.5
+		style.Fill, style.Stroke = style.Stroke, "none"
+		halfHeight := 3 * style.Width
+		low := y + halfHeight
 		if h == halfHead {
 			low = y
 		}
-		top := y - 4.5
+		top := y - halfHeight
 		if h == halfHead {
-			top = y + side*4.5
+			top = y + side*halfHeight
 		}
 		d.Polygon([]scene.Point{tip, {X: base, Y: top}, {X: base, Y: low}}, style)
 	case openHead:
@@ -225,17 +231,17 @@ func (p *timeline) messageLabel(label measuredLabel, span interval, y float64, i
 	labelSpan := interval{x - label.width/2, x + label.width/2}
 	switch p.layout.model.settings.messageAlign {
 	case "left":
-		x, anchor = span.left+messageInset, "start"
+		x, anchor = span.left+p.layout.messageInset, "start"
 		labelSpan = interval{x, x + label.width}
 	case "right":
-		x, anchor = span.right-messageInset, "end"
+		x, anchor = span.right-p.layout.messageInset, "end"
 		labelSpan = interval{x - label.width, x}
 	}
 	fill := p.background(labelSpan)
-	ink := scene.InkOn(fill, "fg")
-	if p.crossesLifeline(labelSpan) {
+	ink := scene.InkOn(fill, p.layout.messageInk)
+	if p.crossesLifeline(labelSpan) || (p.layout.model.settings.document && p.shade != "") {
 		back := fill
-		if ink == "fg" {
+		if ink == p.layout.messageInk {
 			back = "bg"
 		}
 		p.foreground.Rect(labelSpan.left-2, y, labelSpan.width()+4, label.height, 2, scene.Style{Fill: back, Stroke: "none", Class: "pele-label-background"})

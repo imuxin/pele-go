@@ -63,15 +63,24 @@ func (b textBlock) endLabelRoom(reach float64) scene.Point {
 }
 
 func (b textBlock) labelBox(center scene.Point) frame {
+	if b.boxed {
+		return frame{x: center.X - b.w/2 - 8, y: center.Y - b.h/2 - 8, w: b.w + 16, h: b.h + 16}
+	}
 	return frame{x: center.X - b.w/2 - labelPad, y: center.Y - b.h/2 - 2, w: b.w + 2*labelPad, h: b.h + 4}
 }
 
 func (b textBlock) drawRelationLabel(d *scene.Drawing, box frame, background bool) {
-	if background {
+	ink := "fg"
+	if b.boxed {
+		ink = "muted"
+		if background {
+			d.Rect(box.x, box.y, box.w, box.h, 2, scene.Style{Fill: "bg", Stroke: "border", Width: .65, Class: "pele-edge-label-bg"})
+		}
+	} else if background {
 		d.Rect(box.x, box.y, box.w, box.h, 3, scene.Style{Fill: "bg", Stroke: "none"})
 	}
 	center := box.center()
-	b.draw(d, center.X, center.Y-b.h/2, "middle", scene.Style{Fill: "fg"})
+	b.draw(d, center.X, center.Y-b.h/2, "middle", scene.Style{Fill: ink})
 }
 
 func (l relationLabel) candidates() [6]frame {

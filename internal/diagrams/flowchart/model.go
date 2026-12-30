@@ -8,6 +8,7 @@ import (
 
 	"github.com/imuxin/pele-go/internal/graph"
 	"github.com/imuxin/pele-go/internal/syntax"
+	"github.com/imuxin/pele-go/scene"
 )
 
 // The compiled model is read-only. Presentation that is specific to this
@@ -35,6 +36,14 @@ type edgeView struct {
 }
 
 func (p *parser) model() (model, error) {
+	document := !p.swimlane && p.config["style"] == "document"
+	if document {
+		for _, n := range p.nodes {
+			if n.declaration != nil && p.groupByID[n.ID] == nil {
+				p.parents[n.ID] = n.declaration.ID
+			}
+		}
+	}
 	tree, err := p.groupTree()
 	if err != nil {
 		return model{}, err
@@ -47,6 +56,9 @@ func (p *parser) model() (model, error) {
 		accTitle:      p.accTitle,
 		description:   p.description,
 		autoDirection: p.config["autoDirection"] != false,
+	}
+	if document {
+		m.graph.Style = graph.FlowDocument
 	}
 	m.directionBreakpoint, _ = p.config["directionBreakpoint"].(float64)
 	switch width := p.config["wrappingWidth"].(type) {
@@ -195,6 +207,11 @@ func (m *model) addNode(n graph.Node, asset asset, classes []string, style appea
 		} else {
 			n.Note = name
 		}
+	}
+	// A literal fill need not match the document theme. Only infer ink
+	// when the author did not specify a text color.
+	if m.graph.Style == graph.FlowDocument && style.color == "" && n.Style.Fill != "" {
+		style.color = scene.InkOn(n.Style.Fill, "")
 	}
 	m.vertices[owner] = vertexView{
 		shape: shape, asset: asset, color: style.color,

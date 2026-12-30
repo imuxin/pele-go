@@ -11,6 +11,8 @@ import (
 )
 
 type diagram struct {
+	document           bool
+	wrappingWidth      float64
 	title, description string
 	root               *scope
 	states             []*state
@@ -27,6 +29,7 @@ type scope struct {
 type region struct {
 	scope *scope
 	key   string
+	ends  int
 }
 
 type stateLink struct{ url, tooltip string }
@@ -75,6 +78,14 @@ func Parse(in syntax.Input) (scene.Model, error) {
 		diagram: diagram{title: in.Title, root: newScope(nil)}, lines: in.Lines, maxEdges: in.MaxEdges,
 		statesBy: make(map[string]*state), classes: make(map[string][]string), classDefs: make(map[string]paint),
 		styles: make(map[string]paint), links: make(map[string]stateLink),
+	}
+	config, _ := in.Config["state"].(map[string]any)
+	p.document = config["style"] == "document"
+	switch width := config["wrappingWidth"].(type) {
+	case float64:
+		p.wrappingWidth = width
+	case int:
+		p.wrappingWidth = float64(width)
 	}
 	if p.maxEdges <= 0 {
 		p.maxEdges = syntax.DefaultMaxEdges
@@ -341,6 +352,16 @@ func (p *parser) mention(ref reference, endpoint string) *state {
 		id = scope.id() + "_" + endpoint
 		if len(scope.regions) > 1 {
 			id += "_" + strconv.Itoa(len(scope.regions))
+		}
+		// In documents each terminal pseudostate belongs to its own
+		// transition. Merging them adds an unintended join.
+		if p.document && endpoint == "end" {
+			region.ends++
+			if region.ends > 1 {
+				suffix := strconv.Itoa(region.ends)
+				key += ":" + suffix
+				id += suffix
+			}
 		}
 		kind = endpoint
 	}

@@ -8,8 +8,8 @@ import (
 
 const maxSweeps = 24
 
-// orient reverses edges that close a cycle, found by DFS in declaration order.
-func orient(nodes []lNode, edges []lEdge) {
+// orient reverses DFS back edges for ranking only. Routing restores the original direction.
+func orient(nodes []lNode, edges []lEdge, style DocumentStyle) {
 	n := len(nodes)
 	m := len(edges)
 	start := make([]int, n+1)
@@ -32,11 +32,12 @@ func orient(nodes []lNode, edges []lEdge) {
 		}
 	}
 	state := make([]uint8, n)
-	cursor := slices.Clone(start[:n])
+	cursor := fill
+	copy(cursor, start)
 	stack := make([]int, 0, n)
-	for root := range n {
+	visit := func(root int) {
 		if state[root] != 0 {
-			continue
+			return
 		}
 		stack = append(stack, root)
 		state[root] = 1
@@ -58,11 +59,42 @@ func orient(nodes []lNode, edges []lEdge) {
 			}
 		}
 	}
+	// Start a reciprocal pair at the later endpoint so its incoming
+	// transition and the entry arrow can share a rank.
+	if style == StateDocument || style == FlowDocument {
+		for v := range n {
+			if start[v+1]-start[v] != 1 {
+				continue
+			}
+			dest := edges[out[start[v]]].head
+			if v > dest && start[dest+1]-start[dest] == 1 && edges[out[start[dest]]].head == v {
+				visit(v)
+			}
+		}
+	}
+	if style == FlowDocument && len(out) > 0 {
+		for _, root := range cycleForks(nodes, start, out, edges) {
+			visit(root)
+		}
+		// In compound diagrams, declaration order may be skewed by a
+		// forward reference from outside a group. Prefer the first local
+		// transition when selecting the entry into a simple cycle.
+		if slices.ContainsFunc(nodes, func(n lNode) bool { return n.kind == kindStartPort }) {
+			for _, e := range edges {
+				if nodes[e.tail].kind == kindNode && nodes[e.head].kind == kindNode {
+					visit(e.tail)
+				}
+			}
+		}
+	}
+	for root := range n {
+		visit(root)
+	}
 }
 
 // rank assigns integer ranks via longest-path followed by an edge-balancing
 // tightening pass and start/end port boundary placement.
-func rank(nodes []lNode, edges []lEdge, step int) {
+func rank(nodes []lNode, edges []lEdge, step int, style DocumentStyle) {
 	n := len(nodes)
 	m := len(edges)
 	from := make([]int, m)
@@ -128,6 +160,34 @@ func rank(nodes []lNode, edges []lEdge, step int) {
 		}
 	}
 
+	if style == FlowDocument {
+		// Work backwards from the last real rank, shortening the inputs
+		// of late joins rather than stretching one edge across the group.
+		last := 0
+		for i, node := range nodes {
+			if node.kind == kindNode {
+				last = max(last, r[i])
+			}
+		}
+		for k := len(topo) - 1; k >= 0; k-- {
+			v := topo[k]
+			if nodes[v].kind == kindStartPort {
+				continue
+			}
+			if nodes[v].kind == kindEndPort {
+				r[v] = last + step
+				continue
+			}
+			if inStart[v] == inStart[v+1] && outStart[v] == outStart[v+1] {
+				continue
+			}
+			r[v] = last
+			for _, ei := range outE[outStart[v]:outStart[v+1]] {
+				r[v] = min(r[v], r[to[ei]]-length[ei])
+			}
+		}
+	}
+
 	// Pull loosely attached nodes toward the side with more incident edges.
 	for range 8 {
 		changed := false
@@ -157,7 +217,7 @@ func rank(nodes []lNode, edges []lEdge, step int) {
 			next := r[v]
 			if outs > ins && hasHi {
 				next = hi
-			} else if ins > outs && hasLo {
+			} else if (ins > outs || style == FlowDocument && ins == outs) && hasLo {
 				next = lo
 			}
 			if next != r[v] {
@@ -167,6 +227,29 @@ func rank(nodes []lNode, edges []lEdge, step int) {
 		}
 		if !changed {
 			break
+		}
+	}
+
+	// A terminal alternative can stay beside a longer path until that
+	// path rejoins. Reserve a lane for it instead of crowding the split.
+	if style == StateDocument {
+		join := make([]int, n)
+		for k := len(topo) - 1; k >= 0; k-- {
+			v := topo[k]
+			join[v] = math.MinInt
+			if inStart[v+1]-inStart[v] >= 2 {
+				join[v] = r[v]
+			}
+			for _, i := range outE[outStart[v]:outStart[v+1]] {
+				join[v] = max(join[v], join[to[i]])
+			}
+		}
+		for i, edge := range edges {
+			v, parent := to[i], from[i]
+			leaf := nodes[v].kind == kindNode && inStart[v+1]-inStart[v] == 1 && outStart[v+1] == outStart[v]
+			if leaf && edge.labelW > 0 && !edge.reversed && outStart[parent+1]-outStart[parent] > 1 {
+				r[v] = max(r[v], join[parent])
+			}
 		}
 	}
 
